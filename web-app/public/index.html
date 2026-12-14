@@ -400,18 +400,18 @@
             max-width: 85vw;
             max-height: 480px;
             overflow-y: auto;
-            background: #141c28;
-            border: 1px solid #314a72;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75), 0 0 1px rgba(120, 169, 255, 0.4);
+            background: #252d3d;
+            border: 1px solid #4a6288;
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(120, 169, 255, 0.25);
             border-radius: 6px;
             padding: 12px 14px;
             z-index: 1000;
             transition: opacity 0.2s ease, visibility 0.2s ease, transform 0.2s ease;
             transform: translateY(-4px);
             pointer-events: none;
-            color: var(--text-secondary);
+            color: #d6dae4;
             font-size: calc(11px * var(--lab-scale, 1));
-            line-height: 1.5;
+            line-height: 1.55;
             text-align: left;
         }
 
@@ -432,10 +432,10 @@
         .lab-details-popup .popup-title {
             font-size: calc(12px * var(--lab-scale, 1));
             font-weight: 700;
-            color: #fff;
+            color: #ffffff;
             margin-bottom: 8px;
             padding-bottom: 6px;
-            border-bottom: 1px solid #233652;
+            border-bottom: 1px solid #3b4d6b;
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -443,12 +443,12 @@
         }
 
         .popup-close-btn {
-            background: transparent;
-            border: none;
-            color: #8da5cb;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            color: #b0c4de;
             font-size: 13px;
             cursor: pointer;
-            padding: 2px 6px;
+            padding: 2px 7px;
             border-radius: 3px;
             display: inline-flex;
             align-items: center;
@@ -460,23 +460,26 @@
 
         .popup-close-btn:hover {
             color: #ffffff;
-            background: rgba(255, 255, 255, 0.15);
+            background: rgba(218, 30, 40, 0.8);
+            border-color: #da1e28;
         }
 
         .lab-details-popup .popup-body {
-            color: #c6c8ce;
+            color: #d6dae4;
         }
 
         .lab-details-popup .popup-body strong {
-            color: #fff;
+            color: #ffffff;
         }
 
         .lab-details-popup .popup-body code {
-            background-color: rgba(255, 255, 255, 0.08);
-            color: #78a9ff;
-            padding: 1px 4px;
+            background-color: rgba(0, 0, 0, 0.35);
+            color: #93bbf8;
+            padding: 1px 5px;
             border-radius: 3px;
             font-family: var(--font-mono);
+            font-size: 0.92em;
+            border: 1px solid rgba(120, 169, 255, 0.25);
         }
 
         .lab-details-popup .popup-body ul {
