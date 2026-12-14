@@ -383,6 +383,13 @@
             color: #fff;
         }
 
+        .lab-details-container.pinned .lab-details-btn {
+            background: #254b85;
+            border-color: #78a9ff;
+            color: #fff;
+            box-shadow: 0 0 6px rgba(120, 169, 255, 0.4);
+        }
+
         .lab-details-popup {
             visibility: hidden;
             opacity: 0;
@@ -393,9 +400,9 @@
             max-width: 85vw;
             max-height: 480px;
             overflow-y: auto;
-            background: #1c1e22;
-            border: 1px solid #454952;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+            background: #141c28;
+            border: 1px solid #314a72;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75), 0 0 1px rgba(120, 169, 255, 0.4);
             border-radius: 6px;
             padding: 12px 14px;
             z-index: 1000;
@@ -409,7 +416,8 @@
         }
 
         .lab-details-container:hover .lab-details-popup,
-        .lab-details-container:focus-within .lab-details-popup {
+        .lab-details-container:focus-within .lab-details-popup,
+        .lab-details-container.pinned .lab-details-popup {
             visibility: visible;
             opacity: 1;
             transform: translateY(0);
@@ -422,10 +430,32 @@
             color: #fff;
             margin-bottom: 8px;
             padding-bottom: 6px;
-            border-bottom: 1px solid var(--border);
+            border-bottom: 1px solid #233652;
             display: flex;
             align-items: center;
+            justify-content: space-between;
             gap: 6px;
+        }
+
+        .popup-close-btn {
+            background: transparent;
+            border: none;
+            color: #8da5cb;
+            font-size: 13px;
+            cursor: pointer;
+            padding: 2px 6px;
+            border-radius: 3px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s ease;
+            line-height: 1;
+            margin-left: auto;
+        }
+
+        .popup-close-btn:hover {
+            color: #ffffff;
+            background: rgba(255, 255, 255, 0.15);
         }
 
         .lab-details-popup .popup-body {
@@ -1186,12 +1216,37 @@
             if (next) next.disabled = idx === labs.length - 1;
         }
 
+        function toggleDeepDive(btn, ev) {
+            if (ev) ev.stopPropagation();
+            const container = btn.closest('.lab-details-container');
+            if (!container) return;
+            const isPinned = container.classList.contains('pinned');
+            document.querySelectorAll('.lab-details-container.pinned').forEach(c => c.classList.remove('pinned'));
+            if (!isPinned) {
+                container.classList.add('pinned');
+            }
+        }
+
+        function closeDeepDive(closeBtn, ev) {
+            if (ev) ev.stopPropagation();
+            const container = closeBtn.closest('.lab-details-container');
+            if (container) {
+                container.classList.remove('pinned');
+            }
+        }
+
         document.addEventListener('click', function(ev) {
             const picker = document.getElementById('labPicker');
             if (picker && !picker.contains(ev.target)) closeLabMenu();
+            if (!ev.target.closest('.lab-details-container')) {
+                document.querySelectorAll('.lab-details-container.pinned').forEach(c => c.classList.remove('pinned'));
+            }
         });
         document.addEventListener('keydown', function(ev) {
-            if (ev.key === 'Escape') closeLabMenu();
+            if (ev.key === 'Escape') {
+                closeLabMenu();
+                document.querySelectorAll('.lab-details-container.pinned').forEach(c => c.classList.remove('pinned'));
+            }
         });
 
         // Lab Tab Switching
@@ -1364,11 +1419,14 @@
                             <div class="lab-title">${lab.title}</div>
                             ${lab.details ? `
                                 <div class="lab-details-container">
-                                    <button class="lab-details-btn" type="button" aria-label="Technical Deep Dive">
+                                    <button class="lab-details-btn" type="button" aria-label="Technical Deep Dive" onclick="toggleDeepDive(this, event)">
                                         <span>ⓘ</span> Deep Dive
                                     </button>
                                     <div class="lab-details-popup">
-                                        <div class="popup-title">🔬 Technical Deep Dive</div>
+                                        <div class="popup-title">
+                                            <span>🔬 Technical Deep Dive</span>
+                                            <button class="popup-close-btn" type="button" title="Close Deep Dive" aria-label="Close" onclick="closeDeepDive(this, event)">✕</button>
+                                        </div>
                                         <div class="popup-body">${lab.details}</div>
                                     </div>
                                 </div>` : ''}

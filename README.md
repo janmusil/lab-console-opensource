@@ -229,8 +229,12 @@ You can also type in the terminal yourself at any time. It is a normal shell.
 Font sizes, the divider position and the selected lab set are stored in the browser (local storage)
 and re-applied on reload and on *Reconnect*.
 
-### 4.4 Hover help
+### 4.4 Hover help & Technical Deep Dive
 
+* **Technical Deep Dive (`ⓘ Deep Dive`)**: when a lab defines in-depth architectural or parameter notes (`details`), a **Deep Dive** button appears in the lab title bar:
+  * **Hover (ephemeral)**: hovering over the button displays a quick technical reference pop-up that disappears when moving the mouse away.
+  * **Click (persist)**: clicking the button pins the pop-up open, allowing you to scroll, copy text, and study the technical notes while working in the terminal.
+  * **Close (✕)**: when pinned, close it by clicking the **✕** button in the pop-up header, clicking the `Deep Dive` button again, clicking outside the pop-up, or pressing **Escape**.
 * **Long commands**: a command that does not fit in its chip shows the **full command in a tooltip**
   after a short delay, formatted one pipeline stage or statement per line, with coloured command,
   options, strings and variables. Clicking still runs the whole command.
@@ -352,6 +356,7 @@ A lab set is a folder `labs/<name>/` with two files.
       "tabTitle": "1: First Look", // "<number>: <name>" - the number is shown as a badge
       "title": "Lab 1: First look ...", // heading of the lab panel
       "description": "HTML text under the title",
+      "details": "HTML in-depth technical notes shown in the Deep Dive popup", // optional
       "env": "source setenv.sh", // optional: command run in the terminal when the lab opens
       "splitTerminal": true, // optional: two terminals (T1 top, T2 bottom)
       "webPane": { "title": "Web UI", "port": 8889 }, // optional: web UI instead of terminal 2
@@ -374,7 +379,7 @@ A lab set is a folder `labs/<name>/` with two files.
 
 | Field | Notes |
 |---|---|
-| `explanation`, `description` | Inserted as **HTML**. Use `<code>`, `<strong>`, `<em>`, `<br>`. Escape `<` as `&lt;`. |
+| `explanation`, `description`, `details` | Inserted as **HTML**. Use `<code>`, `<strong>`, `<em>`, `<ul>`, `<li>`, `<br>`. Escape `<` as `&lt;`. |
 | `commands[]` | Sent to the terminal as typed text plus Enter. Everything the shell accepts works: pipes, `;`, `&&`, background `&`, `$(...)`. Quotes must be valid JSON (`\"`). |
 | `env` | Sent as `clear && <env>` when the lab is opened. Use it to set up the shell for that lab. |
 | `splitTerminal` | The lab shows two terminals; `targetTerminal` of each step chooses where its commands run. |
