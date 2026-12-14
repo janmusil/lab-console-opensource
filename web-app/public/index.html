@@ -415,13 +415,18 @@
             text-align: left;
         }
 
-        .lab-details-container:hover .lab-details-popup,
-        .lab-details-container:focus-within .lab-details-popup,
+        .lab-details-container:not(.dismissed):hover .lab-details-popup,
         .lab-details-container.pinned .lab-details-popup {
             visibility: visible;
             opacity: 1;
             transform: translateY(0);
             pointer-events: auto;
+        }
+
+        .lab-details-container.dismissed .lab-details-popup {
+            visibility: hidden !important;
+            opacity: 0 !important;
+            pointer-events: none !important;
         }
 
         .lab-details-popup .popup-title {
@@ -1221,9 +1226,15 @@
             const container = btn.closest('.lab-details-container');
             if (!container) return;
             const isPinned = container.classList.contains('pinned');
-            document.querySelectorAll('.lab-details-container.pinned').forEach(c => c.classList.remove('pinned'));
+            document.querySelectorAll('.lab-details-container').forEach(c => {
+                c.classList.remove('pinned');
+                c.classList.remove('dismissed');
+            });
             if (!isPinned) {
                 container.classList.add('pinned');
+            } else {
+                container.classList.add('dismissed');
+                btn.blur();
             }
         }
 
@@ -1232,6 +1243,16 @@
             const container = closeBtn.closest('.lab-details-container');
             if (container) {
                 container.classList.remove('pinned');
+                container.classList.add('dismissed');
+            }
+            if (document.activeElement && container && container.contains(document.activeElement)) {
+                document.activeElement.blur();
+            }
+        }
+
+        function resetDeepDiveHover(container) {
+            if (container && !container.classList.contains('pinned')) {
+                container.classList.remove('dismissed');
             }
         }
 
@@ -1239,13 +1260,19 @@
             const picker = document.getElementById('labPicker');
             if (picker && !picker.contains(ev.target)) closeLabMenu();
             if (!ev.target.closest('.lab-details-container')) {
-                document.querySelectorAll('.lab-details-container.pinned').forEach(c => c.classList.remove('pinned'));
+                document.querySelectorAll('.lab-details-container').forEach(c => {
+                    c.classList.remove('pinned');
+                    c.classList.remove('dismissed');
+                });
             }
         });
         document.addEventListener('keydown', function(ev) {
             if (ev.key === 'Escape') {
                 closeLabMenu();
-                document.querySelectorAll('.lab-details-container.pinned').forEach(c => c.classList.remove('pinned'));
+                document.querySelectorAll('.lab-details-container').forEach(c => {
+                    c.classList.remove('pinned');
+                    c.classList.remove('dismissed');
+                });
             }
         });
 
@@ -1418,7 +1445,7 @@
                         <div class="lab-title-row">
                             <div class="lab-title">${lab.title}</div>
                             ${lab.details ? `
-                                <div class="lab-details-container">
+                                <div class="lab-details-container" onmouseleave="resetDeepDiveHover(this)">
                                     <button class="lab-details-btn" type="button" aria-label="Technical Deep Dive" onclick="toggleDeepDive(this, event)">
                                         <span>ⓘ</span> Deep Dive
                                     </button>
