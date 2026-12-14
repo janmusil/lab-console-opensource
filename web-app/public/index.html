@@ -341,10 +341,115 @@
             border-bottom: 1px solid var(--border);
         }
 
+        .lab-title-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 4px;
+        }
+
         .lab-title {
             font-size: calc(13.5px * var(--lab-scale, 1));
             font-weight: 700;
             color: #fff;
+        }
+
+        .lab-details-container {
+            position: relative;
+            display: inline-block;
+        }
+
+        .lab-details-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            background: rgba(120, 169, 255, 0.12);
+            color: #78a9ff;
+            border: 1px solid rgba(120, 169, 255, 0.3);
+            border-radius: 4px;
+            padding: 2px 8px;
+            font-size: calc(10.5px * var(--lab-scale, 1));
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            white-space: nowrap;
+        }
+
+        .lab-details-btn:hover,
+        .lab-details-container:hover .lab-details-btn {
+            background: rgba(120, 169, 255, 0.25);
+            border-color: #78a9ff;
+            color: #fff;
+        }
+
+        .lab-details-popup {
+            visibility: hidden;
+            opacity: 0;
+            position: absolute;
+            top: calc(100% + 6px);
+            right: 0;
+            width: 440px;
+            max-width: 85vw;
+            max-height: 480px;
+            overflow-y: auto;
+            background: #1c1e22;
+            border: 1px solid #454952;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+            border-radius: 6px;
+            padding: 12px 14px;
+            z-index: 1000;
+            transition: opacity 0.2s ease, visibility 0.2s ease, transform 0.2s ease;
+            transform: translateY(-4px);
+            pointer-events: none;
+            color: var(--text-secondary);
+            font-size: calc(11px * var(--lab-scale, 1));
+            line-height: 1.5;
+            text-align: left;
+        }
+
+        .lab-details-container:hover .lab-details-popup,
+        .lab-details-container:focus-within .lab-details-popup {
+            visibility: visible;
+            opacity: 1;
+            transform: translateY(0);
+            pointer-events: auto;
+        }
+
+        .lab-details-popup .popup-title {
+            font-size: calc(12px * var(--lab-scale, 1));
+            font-weight: 700;
+            color: #fff;
+            margin-bottom: 8px;
+            padding-bottom: 6px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .lab-details-popup .popup-body {
+            color: #c6c8ce;
+        }
+
+        .lab-details-popup .popup-body strong {
+            color: #fff;
+        }
+
+        .lab-details-popup .popup-body code {
+            background-color: rgba(255, 255, 255, 0.08);
+            color: #78a9ff;
+            padding: 1px 4px;
+            border-radius: 3px;
+            font-family: var(--font-mono);
+        }
+
+        .lab-details-popup .popup-body ul {
+            margin: 6px 0 6px 16px;
+            padding: 0;
+        }
+
+        .lab-details-popup .popup-body li {
             margin-bottom: 4px;
         }
 
@@ -1219,7 +1324,19 @@
 
                 let panelHtml = `
                     <div class="lab-header">
-                        <div class="lab-title">${lab.title}</div>
+                        <div class="lab-title-row">
+                            <div class="lab-title">${lab.title}</div>
+                            ${lab.details ? `
+                                <div class="lab-details-container">
+                                    <button class="lab-details-btn" type="button" aria-label="Technical Deep Dive">
+                                        <span>ⓘ</span> Deep Dive
+                                    </button>
+                                    <div class="lab-details-popup">
+                                        <div class="popup-title">🔬 Technical Deep Dive</div>
+                                        <div class="popup-body">${lab.details}</div>
+                                    </div>
+                                </div>` : ''}
+                        </div>
                         ${lab.description ? `<div class="lab-desc">${lab.description}</div>` : ''}
                     </div>
                 `;

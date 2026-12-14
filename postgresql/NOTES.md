@@ -8,10 +8,10 @@ specific to PostgreSQL.
 | Item | Value |
 |---|---|
 | Database container | `postgres-db` (service `postgres-db`) |
-| Image | `docker.io/library/postgres:17` (stock, not modified). Any tag >= 15 works (`postgres:16`, `postgres:18`) |
+| Image | `docker.io/library/postgres:19` (stock, not modified) |
 | Platform | multi-arch - runs natively on Intel/AMD and on Apple Silicon |
 | Terminal user | the `postgres` OS user, login shell |
-| Volumes | `pg-lab-data` (cluster, `/var/lib/postgresql/data`), `pg-lab-backup` (`/backup`: WAL archive and backups), `pg-lab-tblspc` (`/tblspc`: tablespace lab) |
+| Volumes | `pg-lab-data` (cluster, `/var/lib/postgresql`), `pg-lab-backup` (`/backup`: WAL archive and backups), `pg-lab-tblspc` (`/tblspc`: tablespace lab) |
 | Host ports | 5432 (PostgreSQL), 7682 (direct ttyd) |
 | Licence | none to accept |
 
@@ -44,7 +44,7 @@ The variables of the console and of the terminal link are described in the main 
 
 | Variable | Default | Description |
 |---|---|---|
-| `DB_IMAGE` | `docker.io/library/postgres:17` | Stock image |
+| `DB_IMAGE` | `docker.io/library/postgres:19` | Stock image |
 | `DB_CONTAINER_NAME` / `DB_HOSTNAME` | `postgres-db` | Container name / hostname (also the default `TERMINAL_HOST`) |
 | `DB_PASSWORD` | `postgres` | Password of the `postgres` superuser for TCP logins from other hosts. **Lab use only** |
 | `DB_NAME` | `postgres` | Database created on first start |
@@ -91,34 +91,58 @@ No lab scripts are installed. Labs use only what ships with PostgreSQL: `psql`, 
 The terminal is a shell of the `postgres` OS user: `psql` needs **no password** (the Unix socket is
 `trust`; `-h 127.0.0.1` is `trust` as well). Connections from other addresses need `DB_PASSWORD`.
 
-## Lab set `postgresql-for-newbies`
+## Lab set `postgresql-server-administration`
 
-19 labs, 121 steps, 330 commands. Every command was executed against the stock `postgres:17` image.
+An administration lab set created from the PostgreSQL 19.0 documentation. **34 labs, 248 steps, 740 commands.**
+Every command was executed against `postgres:19`.
+
+* **Labs 1-24** - server administration: cluster, start/stop, configuration, authentication, roles, databases, maintenance, backup and recovery, replication, monitoring, JIT, regression tests (ids `a1`-`a24`).
+* **Labs 25-34** - SQL and data topics on the sample database `shop` (ids `a25`-`a34`).
+
+**Run labs 25 and 26 first** - labs 27-34 use the `shop` database. Labs 1-24 use their own database `lab19` (created in lab 1).
+Lab 29 uses the split terminal (T1/T2); steps that fail on purpose (`deadlock detected`, lock timeout, `permission denied`) say so.
+
+### Labs 1-24
 
 | Labs | Topic |
 |---|---|
-| 1-3 | First look, architecture, configuration (`ALTER SYSTEM`, reload and restart) |
-| 4-5 | Databases, schemas, tables; sample data (200 000 orders) |
-| 6-7 | `psql` survival; indexes and `EXPLAIN` |
-| 8-9 | MVCC and VACUUM; transactions, isolation, locks and deadlocks (**two terminals**) |
-| 10-11 | Storage, TOAST, tablespaces; WAL and checkpoints |
-| 12-13 | `pg_dump` / `pg_restore`; `pg_basebackup` and point-in-time recovery |
-| 14-15 | Roles, privileges, row-level security, `pg_hba.conf`; monitoring (`pg_stat_*`, `pg_stat_statements`, `pgbench`) |
-| 16-17 | Table maintenance (`REINDEX`, `CLUSTER`, `amcheck`); `COPY`, `file_fdw`, upsert |
-| 18-19 | JSONB, GIN, trigram and full-text search; troubleshooting |
+| 1-2 | Cluster, `initdb`, `pg_controldata`; start/stop, shutdown modes, signals |
+| 3-5 | Shared memory and huge pages; `pg_upgrade --link`; SSL, SCRAM, `verify-full` |
+| 6-8 | Parameter sources (`pg_file_settings`, `GRANT SET ON PARAMETER`); connections, memory, parallelism, **async I/O (`io_method`)**; WAL, checkpoints, archiving |
+| 9 | `fsync`, **data checksums** (damage and detect), async commit, `pg_waldump`, `pg_walinspect` |
+| 10-11 | `pg_hba.conf`/`pg_ident.conf`, peer, **password expiry warning**, **MD5 deprecation**, `log_connections`; roles, `INHERIT`/`SET` options, predefined roles |
+| 12-13 | Templates, tablespaces (`/tblspc`); **builtin/ICU/libc collations**, encodings, collation versions |
+| 14 | VACUUM, **`pg_stat_autovacuum_scores`**, **`REPACK`** (also `CONCURRENTLY`), `REINDEX CONCURRENTLY`, log rotation |
+| 15 | Logging: `log_line_prefix`, `jsonlog`, slow statements and sampling, `log_lock_waits`, **`log_lock_failures`**, JSON log queried with SQL |
+| 16 | `pg_dump` (plain, `-Fc`, `-Fd -j`), `pg_restore`, filters, snapshot consistency, `pg_dumpall`, **`--statistics`** |
+| 17 | `pg_basebackup`, `pg_verifybackup`, tar/compression, slots, **incremental backup**, WAL summaries, `pg_combinebackup` |
+| 18 | Low-level backup API, point-in-time recovery (restore point, time, xid, immediate), timelines |
+| 19 | Streaming replication, hot standby, conflicts and feedback, synchronous commit, promotion, `pg_rewind` |
+| 20-21 | `pg_stat_activity`, wait events, `pg_locks`, **`pg_stat_lock`**, progress views, `pg_stat_statements`; cumulative statistics, `pg_stat_io`, **`pg_stat_autovacuum_scores`**, disk usage |
+| 22 | Logical replication: row filters, column lists, replica identity, **sequence replication**, conflicts, `SKIP`, `disable_on_error`, `effective_wal_level` |
+| 23 | JIT: `jit` (off by default in the image), cost thresholds, `JIT:` block of `EXPLAIN`, inlining/optimization, deforming, parallel query, `pg_stat_statements` JIT counters |
+| 24 | `pg_regress` with a temporary instance and against the running server, schedules, `pg_isolation_regress` with a `.spec` file |
 
-### Dependencies and side effects
+### Labs 25-34
 
-* **Run the labs in order.** Lab 4 creates the database `shop` (schema `sales`), lab 5 fills it; labs
-  7-19 build on it.
-* Lab 9 uses the split terminal (T1/T2) for the lock demonstrations. Steps that fail on purpose
-  (constraint violations, `permission denied`, `deadlock detected`, lock timeout) say so.
-* Labs 12-13 write to the `/backup` volume. Lab 13 restores a base backup into `/tmp/restore` and
-  starts it on **port 5433**, so the running server is never touched.
-* Lab 10 uses `/tblspc` for the tablespace demonstration; it is a separate volume and survives re-creation
-  of the container.
-* No lab of this set uses the second web pane (`WEBPANE_HOST`/`WEBPANE_PORT`); set them to a web UI such as
-  pgAdmin only if you add one.
+| Lab | Topic |
+|---|---|
+| 25-26 | Create the database `shop` (schema `sales`), tables and constraints; generate 1 000 customers and 200 000 orders |
+| 27 | `psql`: meta-commands, output formats, `\timing`, variables, scripts |
+| 28 | Indexes and `EXPLAIN` / `EXPLAIN ANALYZE`, partial and expression indexes, `pg_stats` |
+| 29 | Transactions, isolation, row locks, deadlocks, `NOWAIT`/`SKIP LOCKED` (**two terminals**) |
+| 30 | Files, pages, TOAST |
+| 31 | Table and column privileges, row-level security |
+| 32 | `CLUSTER`, fillfactor and HOT updates, `amcheck` / `pg_amcheck` |
+| 33 | `COPY`, `\copy`, `file_fdw`, JSON out, upsert |
+| 34 | JSONB, GIN, `pg_trgm`, full-text search, extensions |
+
+Notes: `pg_jit_available()` is `f` until `jit = on`; `EXPLAIN (COSTS OFF)` hides the `JIT:` block. The `make check` suites
+need the source tree - lab 24 builds a suite of its own with the installed `pg_regress`.
+Gotcha in the container: the server is PID 1, so a process killed by SIGPIPE (e.g. `tar -tzf | head`) is
+treated as a crashed child and restarts the server - write such listings to a file first.
+Lab 17 and 18 use a fresh backup volume (`BACKUP_VOLUME=pg19-lab-backup`): a leftover archive from an older
+cluster makes `archive_command` fail ("test ! -f" on an existing file).
 
 ## License
 
