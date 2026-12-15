@@ -1,0 +1,1670 @@
+{
+  "title": "MongoDB Server Administration",
+  "subtitle": "Server layout, startup options and parameters, users and roles, logs, indexes and explain, WiredTiger storage, monitoring and profiler, transactions, aggregation, schema validation, oplog and change streams, mongodump / mongorestore, point-in-time recovery, replica set and failover, TLS, export / import and GridFS, crash recovery and file-copy backup, maintenance and limits",
+  "defaultLabId": "a1",
+  "labs": [
+    {
+      "id": "a1",
+      "tabTitle": "1: First Look",
+      "title": "Lab 1: First look at the MongoDB server in the container",
+      "description": "The container runs the <strong>stock MongoDB Community Server</strong> image (Ubuntu, Intel/AMD). The terminal is a login shell of the <code>mongodb</code> operating-system user. <code>mongosh</code> connects to <code>localhost:27017</code> without a password because access control is <em>not</em> enabled in this lab (lab 5 enables it on a second instance). The server runs as a <strong>single-node replica set</strong> <code>rs0</code>. <strong>Run the labs in order</strong>: lab 3 creates the sample database <code>shop</code> that later labs use.",
+      "details": "<strong>MongoDB architecture in one container:</strong><ul><li><strong>One process, many threads:</strong> <code>mongod</code> runs a thread per client connection, plus background threads for WiredTiger (checkpoints, eviction, journal), the TTL monitor, the oplog applier and the election machinery.</li><li><strong>Documents, not rows:</strong> data is stored as BSON documents in <em>collections</em> inside <em>databases</em>. The storage engine is <strong>WiredTiger</strong> (document-level concurrency, compression, journaling, checkpoints).</li><li><strong>Replica set of one:</strong> the wrapper runs <code>rs.initiate()</code> once so the server has an <em>oplog</em>, can run <em>multi-document transactions</em> and <em>change streams</em>. Lab 15 adds members.</li><li><strong>Docker image entrypoint:</strong> <code>docker-entrypoint.sh</code> starts <code>mongod</code> as the <code>mongodb</code> user; the lab wrapper runs before it and starts the web terminal.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • Which version is this?",
+          "tag": "version",
+          "explanation": "The image carries the server <code>mongod</code>, the shell <code>mongosh</code> and the <strong>MongoDB Database Tools</strong> (<code>mongodump</code>, <code>mongorestore</code>, ...). <code>buildInfo</code> reports the build details of the server: version, memory allocator, OpenSSL and the storage engines compiled in.",
+          "commands": [
+            "mongod --version | head -3",
+            "mongosh --version",
+            "mongosh --quiet --eval 'db.version()'",
+            "mongosh --quiet --eval 'const b=db.adminCommand({buildInfo:1}); printjson({version:b.version, bits:b.bits, allocator:b.allocator, openssl:b.openssl.running, storageEngines:b.storageEngines})'"
+          ]
+        },
+        {
+          "title": "Step 2 • The programs that ship with the image",
+          "tag": "programs",
+          "explanation": "Everything the labs use is in <code>/usr/bin</code>. <code>mongosh</code> is a Node.js application with its own runtime - the image has no <code>curl</code>, <code>wget</code> or Python. The standard tools <code>jq</code>, <code>ps</code>, <code>openssl</code>, <code>numactl</code> and <code>perl</code> are available.",
+          "commands": [
+            "ls /usr/bin | grep -E '^(mongo|bsondump)'",
+            "type mongod mongosh mongodump",
+            "which jq ps openssl numactl perl"
+          ]
+        },
+        {
+          "title": "Step 3 • The server process",
+          "tag": "mongod",
+          "explanation": "The wrapper hands over to the image entrypoint with <code>exec</code>, so <code>mongod</code> is process 1 of the container and runs as the unprivileged <code>mongodb</code> user (on Apple Silicon the emulator <code>qemu</code> appears in front of it). <code>ttyd</code> is the web terminal. Every client connection is a thread inside this one process.",
+          "commands": [
+            "id",
+            "ps -eo pid,user,rss,args | grep -E 'mongod|ttyd' | grep -v grep | cut -c1-160",
+            "grep -E 'Threads|VmRSS' /proc/1/status"
+          ]
+        },
+        {
+          "title": "Step 4 • Where is everything?",
+          "tag": "directories",
+          "explanation": "The stock image has <em>no</em> config file in use: the lab stack passes options on the <code>mongod</code> command line (see <code>podman-compose.yml</code>). <code>getCmdLineOpts</code> shows the effective options. Data is in <code>/data/db</code>, the log in <code>/var/log/mongodb</code>, dumps go to <code>/backup</code>.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getCmdLineOpts:1}).parsed)'",
+            "ls -ld /data/db /data/configdb /var/log/mongodb /backup /home/lab",
+            "df -h /data/db"
+          ]
+        },
+        {
+          "title": "Step 5 • The data directory",
+          "tag": "dbPath",
+          "explanation": "<code>WiredTiger</code> and <code>WiredTiger.turtle</code> describe the storage engine files, <code>_mdb_catalog.wt</code> is the catalog that maps namespaces to table files, every collection and every index is its own <code>collection-*.wt</code> / <code>index-*.wt</code> file, <code>journal/</code> holds the write-ahead log, <code>diagnostic.data/</code> the full-time diagnostic data capture (FTDC), and <code>mongod.lock</code> contains the PID of the running process.",
+          "commands": [
+            "ls -l /data/db | head -40",
+            "du -sh /data/db",
+            "cat /data/db/WiredTiger",
+            "ls -l /data/db/journal",
+            "cat /data/db/mongod.lock; echo"
+          ]
+        },
+        {
+          "title": "Step 6 • The built-in databases",
+          "tag": "databases",
+          "explanation": "<code>admin</code> holds the users, roles and server-wide commands, <code>local</code> is never replicated and holds the <strong>oplog</strong> (<code>oplog.rs</code>) and the replica-set state, <code>config</code> holds the session and sharding metadata (<code>system.sessions</code>, <code>transactions</code>, ...). There are no user databases yet.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({listDatabases:1}).databases)'",
+            "mongosh --quiet --eval 'db.getSiblingDB(\"admin\").getCollectionNames()'",
+            "mongosh --quiet --eval 'db.getSiblingDB(\"local\").getCollectionNames()'",
+            "mongosh --quiet --eval 'db.getSiblingDB(\"config\").getCollectionNames()'"
+          ]
+        },
+        {
+          "title": "Step 7 • Who am I and what is this server?",
+          "tag": "hello",
+          "explanation": "<code>hello</code> is what drivers call first: it tells the client whether this node is the primary, the replica-set name, the limits and the wire-protocol version. <code>connectionStatus</code> shows the authenticated users (none - no authentication here).",
+          "commands": [
+            "mongosh --quiet --eval 'const h=db.hello(); printjson({setName:h.setName, isWritablePrimary:h.isWritablePrimary, me:h.me, maxBsonObjectSize:h.maxBsonObjectSize, maxWriteBatchSize:h.maxWriteBatchSize, maxWireVersion:h.maxWireVersion})'",
+            "mongosh --quiet --eval 'printjson(db.runCommand({connectionStatus:1}).authInfo)'",
+            "mongosh --quiet --eval 'printjson(rs.status().members.map(m=>({name:m.name,state:m.stateStr,uptime:m.uptime})))'"
+          ]
+        },
+        {
+          "title": "Step 8 • Working with mongosh",
+          "tag": "mongosh",
+          "explanation": "<code>mongosh</code> can run one expression (<code>--eval</code>), a script (<code>--file</code>) or read commands from standard input; <code>show dbs</code> style helpers work in the interactive shell and on standard input. The labs mostly use <code>--eval</code> so that every chip is a complete, repeatable command. Type <code>mongosh</code> alone for an interactive session and leave it with <code>exit</code>.",
+          "commands": [
+            "echo 'show dbs' | mongosh --quiet",
+            "mongosh --quiet --eval 'db.help()' | head -20",
+            "mongosh --quiet --eval 'Object.keys(db.adminCommand({listCommands:1}).commands).length'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a2",
+      "tabTitle": "2: Options & Parameters",
+      "title": "Lab 2: Startup options, server parameters and feature compatibility version",
+      "description": "A MongoDB server is configured by <strong>startup options</strong> (command line or YAML config file, read once) and by <strong>server parameters</strong> (<code>getParameter</code> / <code>setParameter</code>; many can change at run time). A third setting, the <strong>feature compatibility version</strong> (FCV), controls which features of the binary are enabled so that a replica set can be upgraded member by member.",
+      "details": "<strong>What changes where:</strong><ul><li><strong>Startup options</strong> (<code>--replSet</code>, <code>--dbpath</code>, <code>--bind_ip</code>, <code>--wiredTigerCacheSizeGB</code>, ...) need a restart. The same options exist as YAML (<code>storage.dbPath</code>, <code>net.bindIp</code>, ...) in <code>/etc/mongod.conf</code>.</li><li><strong>Parameters</strong> are either <em>startup-only</em>, <em>runtime</em> (<code>setParameter</code>), or both. Runtime changes are lost at restart unless repeated in the options (<code>--setParameter name=value</code>).</li><li><strong>FCV</strong> is stored in <code>admin.system.version</code> and replicated. After a binary upgrade it stays at the old value until an administrator raises it, which makes a roll-back to the old binary possible.</li><li><strong>Default read/write concern</strong> is a cluster-wide setting stored in the replica set.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • How was the server started?",
+          "tag": "getCmdLineOpts",
+          "explanation": "<code>argv</code> is the literal command line, <code>parsed</code> is the merged result of command line and config file. <code>--replSet</code>, <code>--oplogSize</code>, <code>--wiredTigerCacheSizeGB</code>, <code>--logpath</code> and <code>--bind_ip_all</code> come from the compose file; the image entrypoint adds <code>--bind_ip_all</code> itself when no bind option is given.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getCmdLineOpts:1}).argv)'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getCmdLineOpts:1}).parsed)'"
+          ]
+        },
+        {
+          "title": "Step 2 • The sample config file and the options",
+          "tag": "config file",
+          "explanation": "The package ships <code>/etc/mongod.conf.orig</code>; it is <em>not</em> used here (the image would have to be started with <code>--config</code>). It shows the YAML names of the options. <code>mongod --help</code> lists all command-line options grouped by area.",
+          "commands": [
+            "grep -vE '^\\s*#|^$' /etc/mongod.conf.orig",
+            "mongod --help | head -40",
+            "mongod --help | grep -c -- '--'"
+          ]
+        },
+        {
+          "title": "Step 3 • Read parameters",
+          "tag": "getParameter",
+          "explanation": "<code>getParameter: '*'</code> returns every parameter. Single parameters are asked by name. The names are case-sensitive.",
+          "commands": [
+            "mongosh --quiet --eval 'Object.keys(db.adminCommand({getParameter:\"*\"})).length'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, logLevel:1, cursorTimeoutMillis:1, transactionLifetimeLimitSeconds:1, maxTransactionLockRequestTimeoutMillis:1, ttlMonitorSleepSecs:1, notablescan:1}))'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, featureCompatibilityVersion:1}))'"
+          ]
+        },
+        {
+          "title": "Step 4 • Change a parameter at run time",
+          "tag": "setParameter",
+          "explanation": "<code>cursorTimeoutMillis</code> is how long an idle cursor survives (default 10 minutes). The change is immediate and affects the whole server, but is <strong>not persistent</strong>: after a restart the default is back unless <code>--setParameter</code> is on the command line. Reset it to the default at the end.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({setParameter:1, cursorTimeoutMillis:300000}))'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, cursorTimeoutMillis:1}))'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({setParameter:1, cursorTimeoutMillis:600000}))'"
+          ]
+        },
+        {
+          "title": "Step 5 • A startup-only parameter fails on purpose",
+          "tag": "startup-only",
+          "explanation": "Not every parameter can change at run time. <code>enableLocalhostAuthBypass</code> is startup-only: the server answers with an error that names the parameter. The manual marks each parameter with <em>Availability: runtime / startup</em>.",
+          "commands": [
+            "mongosh --quiet --eval 'db.adminCommand({setParameter:1, enableLocalhostAuthBypass:false})'"
+          ]
+        },
+        {
+          "title": "Step 6 • Feature compatibility version",
+          "tag": "FCV",
+          "explanation": "The binary is 9.0 and the FCV is 9.0, so all 9.0 features are on. Lowering the FCV is the first step of a downgrade; the server refuses features that need the higher version. Here it is lowered to 8.0 and raised again (<code>confirm: true</code> is required by 9.0 for both directions).",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, featureCompatibilityVersion:1}))'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({setFeatureCompatibilityVersion:\"8.0\", confirm:true}))'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, featureCompatibilityVersion:1}))'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({setFeatureCompatibilityVersion:\"9.0\", confirm:true}))'",
+            "mongosh --quiet --eval 'printjson(db.getSiblingDB(\"admin\").system.version.find({_id:\"featureCompatibilityVersion\"}).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 7 • Default read and write concern",
+          "tag": "RWConcern",
+          "explanation": "The <em>default write concern</em> decides how many replica-set members must acknowledge a write when the client does not say. For a one-member set <code>w: 1</code> equals <code>majority</code>. The <code>defaultReadConcern</code> applies to reads without a concern. Both are stored in the replica set and apply to all clients.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getDefaultRWConcern:1}))'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({setDefaultRWConcern:1, defaultWriteConcern:{w:\"majority\"}, writeConcern:{w:\"majority\"}}))'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getDefaultRWConcern:1}))'"
+          ]
+        },
+        {
+          "title": "Step 8 • Host, limits and startup warnings",
+          "tag": "hostInfo",
+          "explanation": "<code>hostInfo</code> is what the server learned about the machine. The operating-system limits matter for MongoDB (open files, processes, virtual memory); the production notes recommend 64000 open files. <code>startupWarnings</code> are the messages printed by <code>mongod</code> at start-up about a less-than-ideal host setup, such as transparent huge pages.",
+          "commands": [
+            "mongosh --quiet --eval 'const h=db.hostInfo(); printjson({hostname:h.system.hostname, cpus:h.system.numCores, memMB:h.system.memSizeMB, os:h.os.name, kernel:h.extra.kernelVersion})'",
+            "grep -E 'open files|processes|address space' /proc/1/limits",
+            "cat /sys/kernel/mm/transparent_hugepage/enabled",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getLog:\"startupWarnings\"}).log.map(l=>JSON.parse(l).msg))'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a3",
+      "tabTitle": "3: Sample Data",
+      "title": "Lab 3: The sample database shop",
+      "description": "Creates the sample database <code>shop</code> that labs 4-19 use: <strong>1 000 customers</strong> and <strong>20 000 orders</strong> with embedded line items. The data is generated by a deterministic JavaScript loop in <code>mongosh</code>, so every learner gets the same documents and the same numbers. Along the way: databases and collections appear on first write, <code>_id</code>, BSON types, and basic CRUD.",
+      "details": "<strong>Data model basics:</strong><ul><li>A database or collection is <strong>created implicitly</strong> by the first insert. There is no schema unless a validator is set (lab 11).</li><li>Every document has a unique <code>_id</code> (an <code>ObjectId</code> if you do not supply one); it is indexed automatically.</li><li>Order lines are <strong>embedded</strong> in the order, customers are <strong>referenced</strong> by <code>customerId</code> - the usual MongoDB compromise: embed what is read together, reference what is shared.</li><li>Documents are limited to 16 MB (<code>maxBsonObjectSize</code>).</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • Create the customers",
+          "tag": "insertMany",
+          "explanation": "One <code>insertMany</code> of 1 000 documents. The database <code>shop</code> and the collection <code>customers</code> do not exist before this command. The result of the script is the final count.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.customers.drop(); const cn=[\"CZ\",\"DE\",\"US\",\"FR\",\"PL\",\"JP\"], tr=[\"free\",\"pro\",\"enterprise\"]; const cs=[]; for(let i=1;i<=1000;i++){cs.push({_id:i, name:\"Customer \"+i, email:\"c\"+i+\"@example.com\", country:cn[i%6], tier:tr[i%3], tags:[\"t\"+(i%7),\"t\"+(i%11)], created:new Date(Date.UTC(2023,0,1)+i*43200000)})} db.customers.insertMany(cs); db.customers.countDocuments()'"
+          ]
+        },
+        {
+          "title": "Step 2 • Create the orders",
+          "tag": "orders",
+          "explanation": "20 000 orders in batches of 1 000, each with 1-4 embedded <code>items</code>. This takes a few seconds (longer on Apple Silicon, where the server is emulated).",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.orders.drop(); const st=[\"new\",\"paid\",\"shipped\",\"cancelled\"]; let b=[]; for(let i=1;i<=20000;i++){const n=1+i%4; const it=[]; let tot=0; for(let k=0;k<n;k++){const p=10+((i*7+k*13)%90); it.push({sku:\"SKU\"+((i+k)%200), qty:1+k, price:p}); tot+=p*(1+k)} b.push({_id:i, customerId:1+(i*37)%1000, status:st[i%4], items:it, total:tot, created:new Date(Date.UTC(2024,0,1)+i*1800000)}); if(b.length==1000){db.orders.insertMany(b); b=[]}} db.orders.countDocuments()'"
+          ]
+        },
+        {
+          "title": "Step 3 • Look at the documents",
+          "tag": "find",
+          "explanation": "<code>findOne</code> returns the first document; <code>countDocuments</code> with a filter counts matches. Dates are stored as BSON dates, numbers as 32-bit ints or doubles depending on the value.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.customers.findOne())'",
+            "mongosh --quiet shop --eval 'printjson(db.orders.findOne({_id:7}))'",
+            "mongosh --quiet shop --eval 'printjson(db.orders.countDocuments({status:\"paid\"}))'",
+            "mongosh --quiet shop --eval 'printjson(db.customers.aggregate([{$group:{_id:\"$country\", n:{$sum:1}}},{$sort:{_id:1}}]).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 4 • Update and delete",
+          "tag": "CRUD",
+          "explanation": "<code>updateOne</code> with <code>$set</code>, <code>updateMany</code> with <code>$inc</code>, <code>deleteOne</code>. Each result reports <code>matchedCount</code> / <code>modifiedCount</code> / <code>deletedCount</code>. The labs restore what they change. <code>$type</code> shows the BSON type of a field.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.customers.updateOne({_id:1},{$set:{vip:true}}))'",
+            "mongosh --quiet shop --eval 'printjson(db.customers.find({vip:true}).toArray())'",
+            "mongosh --quiet shop --eval 'printjson(db.customers.updateOne({_id:1},{$unset:{vip:\"\"}}))'",
+            "mongosh --quiet shop --eval 'printjson(db.orders.aggregate([{$group:{_id:{$type:\"$total\"}, n:{$sum:1}}}]).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 5 • What did we create?",
+          "tag": "namespaces",
+          "explanation": "<code>listDatabases</code> shows the size on disk, <code>listCollections</code> the collections with their options, <code>db.stats()</code> the totals. <code>dataSize</code> is the uncompressed BSON size, <code>storageSize</code> the compressed size on disk - lab 7 explains the difference.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({listDatabases:1}).databases.map(d=>({name:d.name,sizeOnDisk:d.sizeOnDisk})))'",
+            "mongosh --quiet shop --eval 'printjson(db.getCollectionInfos().map(c=>({name:c.name,type:c.type})))'",
+            "mongosh --quiet shop --eval 'const s=db.stats(); printjson({collections:s.collections, objects:s.objects, dataSize:s.dataSize, storageSize:s.storageSize, indexes:s.indexes, indexSize:s.indexSize})'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a4",
+      "tabTitle": "4: Logs",
+      "title": "Lab 4: The server log, verbosity and slow operations",
+      "description": "Since MongoDB 4.4 the log is <strong>structured JSON</strong>: one JSON document per line, with a timestamp <code>t</code>, severity <code>s</code>, component <code>c</code>, message id <code>id</code>, context <code>ctx</code>, message <code>msg</code> and attributes <code>attr</code>. That makes <code>jq</code> a perfect log analysis tool. This lab filters the log, changes the verbosity per component, finds slow operations and rotates the log.",
+      "details": "<strong>Log anatomy:</strong><ul><li><strong>Severity</strong> <code>F</code> fatal, <code>E</code> error, <code>W</code> warning, <code>I</code> info, <code>D1</code>-<code>D5</code> debug. The default verbosity 0 logs <code>I</code> and above.</li><li><strong>Components</strong> (<code>NETWORK</code>, <code>COMMAND</code>, <code>QUERY</code>, <code>REPL</code>, <code>STORAGE</code>, <code>ACCESS</code>, <code>WT*</code>, ...) each have their own verbosity (<code>logComponentVerbosity</code>).</li><li><strong>Slow operations</strong>: any operation slower than <code>slowms</code> (100 ms) is written to the log as <code>\"Slow query\"</code> with the plan summary, keys and docs examined and the duration - independent of the profiler.</li><li><strong>Rotation</strong>: <code>logRotate</code> renames the file with a timestamp suffix and opens a new one (<code>--logRotate rename</code>).</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • The log file",
+          "tag": "mongod.log",
+          "explanation": "The path comes from <code>--logpath</code>. <code>logAppend</code> keeps the old content at restart. A line is a complete JSON document, so <code>jq</code> can pretty-print it.",
+          "commands": [
+            "ls -l /var/log/mongodb/",
+            "wc -l /var/log/mongodb/mongod.log",
+            "head -1 /var/log/mongodb/mongod.log | jq ."
+          ]
+        },
+        {
+          "title": "Step 2 • Count by component and severity",
+          "tag": "jq",
+          "explanation": "<code>jq -r .c</code> extracts a field from every line. The interesting lines are the rare ones: warnings and errors.",
+          "commands": [
+            "jq -r .c /var/log/mongodb/mongod.log | sort | uniq -c | sort -rn | head",
+            "jq -r .s /var/log/mongodb/mongod.log | sort | uniq -c",
+            "jq -c 'select(.s==\"W\") | {t:.t[\"$date\"], c, msg}' /var/log/mongodb/mongod.log | head -5"
+          ]
+        },
+        {
+          "title": "Step 3 • Connections in the log",
+          "tag": "NETWORK",
+          "explanation": "Every accepted and closed connection is logged at the default level (<code>Connection accepted</code>, <code>Connection ended</code>) with the remote address and the connection id. The attribute <code>connectionCount</code> shows how many connections were open at that time.",
+          "commands": [
+            "jq -c 'select(.msg==\"Connection accepted\") | {t:.t[\"$date\"], remote:.attr.remote, n:.attr.connectionCount}' /var/log/mongodb/mongod.log | tail -3",
+            "jq -r 'select(.c==\"NETWORK\") | .msg' /var/log/mongodb/mongod.log | sort | uniq -c | sort -rn | head -5"
+          ]
+        },
+        {
+          "title": "Step 4 • The log through the server",
+          "tag": "getLog",
+          "explanation": "<code>getLog</code> returns the in-memory ring buffer of the latest 1024 lines (no file access needed - useful when only a database connection is available). <code>global</code> is everything, <code>startupWarnings</code> the warnings from start-up.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getLog:\"*\"}))'",
+            "mongosh --quiet --eval 'const g=db.adminCommand({getLog:\"global\"}); printjson({totalLinesWritten:g.totalLinesWritten, lines:g.log.length})'"
+          ]
+        },
+        {
+          "title": "Step 5 • Log verbosity per component",
+          "tag": "setLogLevel",
+          "explanation": "Raising the verbosity of one component to 1 logs its debug lines (<code>D1</code>) without drowning the log. Here <code>query</code> is raised, one query is run, and the new lines are found. Always reset the level - verbose logs grow fast.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, logComponentVerbosity:1}).logComponentVerbosity.query)'",
+            "mongosh --quiet --eval 'db.setLogLevel(1, \"query\"); print(\"query verbosity is now 1\")'",
+            "mongosh --quiet shop --eval 'db.orders.find({status:\"paid\"}).limit(1).toArray().length'",
+            "jq -c 'select(.s==\"D1\") | {c, msg}' /var/log/mongodb/mongod.log | tail -3",
+            "mongosh --quiet --eval 'db.setLogLevel(-1, \"query\"); print(\"query verbosity reset\")'"
+          ]
+        },
+        {
+          "title": "Step 6 • A slow query in the log",
+          "tag": "slowms",
+          "explanation": "The profiler level 0 does not collect, but the <strong>slow operation threshold</strong> still decides what goes to the log. Setting <code>slowms</code> to 1 ms makes the first collection scan of 20 000 documents show up as <code>Slow query</code>. The line contains <code>planSummary: COLLSCAN</code>, <code>docsExamined</code>, <code>keysExamined</code> and <code>durationMillis</code>.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.setProfilingLevel(0, {slowms:1}))'",
+            "mongosh --quiet shop --eval 'db.orders.find({total:{$gt:300}}).sort({created:-1}).limit(5).toArray().length'",
+            "jq -c 'select(.msg==\"Slow query\" and .attr.ns==\"shop.orders\") | {ms:.attr.durationMillis, plan:.attr.planSummary, docs:.attr.docsExamined, keys:.attr.keysExamined, returned:.attr.nreturned}' /var/log/mongodb/mongod.log | tail -3",
+            "mongosh --quiet shop --eval 'printjson(db.setProfilingLevel(0, {slowms:100}))'"
+          ]
+        },
+        {
+          "title": "Step 7 • Log rotation",
+          "tag": "logRotate",
+          "explanation": "<code>logRotate</code> closes the current file, renames it with a time suffix and starts a new one - normally triggered by a scheduler or <code>SIGUSR1</code>. Old files are not deleted by MongoDB. The command is run here and the result is checked in the directory.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({logRotate:1}))'",
+            "ls -l /var/log/mongodb/",
+            "head -c 300 /var/log/mongodb/mongod.log; echo"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a5",
+      "tabTitle": "5: Users & Roles",
+      "title": "Lab 5: Authentication, users and role-based access control",
+      "description": "The main lab instance runs <strong>without access control</strong>, as the stock image does. This lab starts a <strong>second <code>mongod</code> on port 27018 with <code>--auth</code></strong> (data in <code>/tmp/a2</code>), uses the <em>localhost exception</em> to create the first administrator, then creates users and a custom role. The shell function <code>m2</code> connects to the second instance as <code>admin</code>. The instance is removed at the end of the lab.",
+      "details": "<strong>Access control in MongoDB:</strong><ul><li><strong>Authentication</strong> proves who you are: SCRAM-SHA-256 (default), SCRAM-SHA-1, x.509, LDAP, Kerberos, OIDC (the last three are Enterprise/Atlas). Passwords are stored salted and iterated in <code>admin.system.users</code>.</li><li><strong>Authorization</strong> is <em>role based</em>: a role is a set of <em>privileges</em> (a resource such as <code>{db, collection}</code> plus actions such as <code>find</code>, <code>insert</code>) and can inherit other roles. Built-in roles include <code>read</code>, <code>readWrite</code>, <code>dbAdmin</code>, <code>userAdmin</code>, <code>clusterMonitor</code>, <code>backup</code>, <code>restore</code> and <code>root</code>.</li><li><strong>Localhost exception</strong>: until the first user exists, a connection from localhost may create exactly that first user (and nothing else).</li><li>A user belongs to the database it was created in (its <em>authentication database</em>), but its roles can name any database.</li><li>Replica-set members also authenticate each other (keyfile or x.509) when <code>--auth</code> is on - lab 15 mentions it.</li></ul>",
+      "env": "m2() { mongosh --quiet --port 27018 -u admin -p 'Lab-Passw0rd' --authenticationDatabase admin \"$@\"; }",
+      "steps": [
+        {
+          "title": "Step 1 • Start a second instance with --auth",
+          "tag": "mongod --auth",
+          "explanation": "A new empty data directory, port 27018, bound to localhost, with <code>--auth</code> and <code>--fork</code> (the server detaches and the command returns). The image has no <code>systemd</code>; the lab starts and stops instances by hand, as in a container.",
+          "commands": [
+            "rm -rf /tmp/a2 && mkdir -p /tmp/a2/db",
+            "mongod --dbpath /tmp/a2/db --port 27018 --bind_ip 127.0.0.1 --auth --fork --logpath /tmp/a2/mongod.log | tail -3",
+            "ps -eo pid,args | grep '[2]7018' | cut -c1-120"
+          ]
+        },
+        {
+          "title": "Step 2 • Before the first user: the localhost exception",
+          "tag": "localhost exception",
+          "explanation": "With access control on and <strong>no users</strong>, the localhost exception allows only the creation of the first user. <code>listDatabases</code> returns an <em>empty</em> list (you may see nothing), and a write fails with <code>not authorized</code> (the second command fails on purpose).",
+          "commands": [
+            "mongosh --quiet --port 27018 --eval 'db.adminCommand({listDatabases:1})'",
+            "mongosh --quiet --port 27018 --eval 'db.getSiblingDB(\"shop\").items.insertOne({a:1})'"
+          ]
+        },
+        {
+          "title": "Step 3 • Create the first administrator (the last command fails on purpose)",
+          "tag": "createUser",
+          "explanation": "The one allowed command: create a user in <code>admin</code> with the role <code>root</code>. From now on the exception is gone: an unauthenticated <code>listDatabases</code> fails with <em>requires authentication</em>. The password is a lab value - never reuse it.",
+          "commands": [
+            "mongosh --quiet --port 27018 --eval 'printjson(db.getSiblingDB(\"admin\").createUser({user:\"admin\", pwd:\"Lab-Passw0rd\", roles:[{role:\"root\", db:\"admin\"}]}))'",
+            "mongosh --quiet --port 27018 --eval 'db.adminCommand({listDatabases:1})'"
+          ]
+        },
+        {
+          "title": "Step 4 • Log in",
+          "tag": "authenticate",
+          "explanation": "<code>-u</code>, <code>-p</code> and <code>--authenticationDatabase</code> (where the user lives). <code>connectionStatus</code> lists the authenticated users and the roles they hold. The shell function <code>m2</code> from the lab environment wraps this connection. A wrong password fails with <code>Authentication failed</code> (on purpose).",
+          "commands": [
+            "m2 --eval 'printjson(db.runCommand({connectionStatus:1}).authInfo)'",
+            "mongosh --quiet --port 27018 -u admin -p wrong --authenticationDatabase admin --eval 'db.hello().ok'",
+            "m2 --eval 'db.getSiblingDB(\"shop\").items.insertMany([{_id:1,sku:\"A\",qty:5},{_id:2,sku:\"B\",qty:7}]).insertedIds'"
+          ]
+        },
+        {
+          "title": "Step 5 • Built-in roles",
+          "tag": "read / readWrite",
+          "explanation": "<code>appRead</code> may only read <code>shop</code>; <code>appWrite</code> may read and write it. Each user is created in <code>shop</code> here, so its authentication database is <code>shop</code>. The read-only user fails to insert with <em>not authorized</em> (on purpose).",
+          "commands": [
+            "m2 --eval 'const s=db.getSiblingDB(\"shop\"); s.createUser({user:\"appRead\", pwd:\"r3ad\", roles:[\"read\"]}); s.createUser({user:\"appWrite\", pwd:\"wr1te\", roles:[\"readWrite\"]}); print(\"created\")'",
+            "mongosh --quiet --port 27018 -u appRead -p r3ad --authenticationDatabase shop shop --eval 'printjson(db.items.find().toArray())'",
+            "mongosh --quiet --port 27018 -u appRead -p r3ad --authenticationDatabase shop shop --eval 'db.items.insertOne({_id:3})'",
+            "mongosh --quiet --port 27018 -u appWrite -p wr1te --authenticationDatabase shop shop --eval 'db.items.insertOne({_id:3,sku:\"C\",qty:1}).acknowledged'"
+          ]
+        },
+        {
+          "title": "Step 6 • A custom role",
+          "tag": "createRole",
+          "explanation": "A <em>privilege</em> = resource + actions. <code>stockClerk</code> may <code>find</code> and <code>update</code> only <code>shop.items</code> and nothing else; roles can also list <code>roles:[...]</code> to inherit. <code>rolesInfo</code> with <code>showPrivileges</code> prints the resulting list. The clerk can update but not delete (on purpose).",
+          "commands": [
+            "m2 --eval 'const a=db.getSiblingDB(\"admin\"); a.createRole({role:\"stockClerk\", privileges:[{resource:{db:\"shop\",collection:\"items\"}, actions:[\"find\",\"update\"]}], roles:[]}); a.createUser({user:\"clerk\", pwd:\"cl3rk\", roles:[\"stockClerk\"]}); print(\"ok\")'",
+            "m2 --eval 'printjson(db.getSiblingDB(\"admin\").getRole(\"stockClerk\",{showPrivileges:true}).privileges)'",
+            "mongosh --quiet --port 27018 -u clerk -p cl3rk --authenticationDatabase admin shop --eval 'printjson(db.items.updateOne({_id:1},{$inc:{qty:-1}}).modifiedCount)'",
+            "mongosh --quiet --port 27018 -u clerk -p cl3rk --authenticationDatabase admin shop --eval 'db.items.deleteOne({_id:1})'"
+          ]
+        },
+        {
+          "title": "Step 7 • Inspect users and what is stored",
+          "tag": "system.users",
+          "explanation": "<code>usersInfo</code> lists users with roles; with <code>showCredentials</code> it shows the stored SCRAM verifiers (salt, iteration count, stored and server keys) - never the password. <code>authenticationMechanisms</code> is the server parameter that allows or forbids mechanisms.",
+          "commands": [
+            "m2 --eval 'printjson(db.getSiblingDB(\"admin\").getUsers().users.map(u=>({user:u.user,db:u.db,roles:u.roles.map(r=>r.role+\"@\"+r.db)})))'",
+            "m2 --eval 'printjson(Object.keys(db.getSiblingDB(\"admin\").system.users.findOne({user:\"admin\"}).credentials))'",
+            "m2 --eval 'const c=db.getSiblingDB(\"admin\").system.users.findOne({user:\"admin\"}).credentials[\"SCRAM-SHA-256\"]; printjson({iterationCount:c.iterationCount, saltLen:c.salt.length})'",
+            "m2 --eval 'printjson(db.adminCommand({getParameter:1, authenticationMechanisms:1}).authenticationMechanisms)'"
+          ]
+        },
+        {
+          "title": "Step 8 • Change a password, drop a user, clean up",
+          "tag": "changeUserPassword",
+          "explanation": "<code>changeUserPassword</code> and <code>dropUser</code> take effect for new logins at once. The last commands shut down the second instance cleanly and remove its files.",
+          "commands": [
+            "m2 --eval 'db.getSiblingDB(\"shop\").changeUserPassword(\"appRead\",\"n3w\"); db.getSiblingDB(\"shop\").dropUser(\"appWrite\"); print(\"done\")'",
+            "mongosh --quiet --port 27018 -u appRead -p n3w --authenticationDatabase shop --eval 'db.runCommand({connectionStatus:1}).authInfo.authenticatedUsers[0].user'",
+            "m2 --eval 'db.getSiblingDB(\"admin\").shutdownServer()' ; sleep 2; ps -eo pid,args | grep -c '[2]7018' || true",
+            "rm -rf /tmp/a2; ls /tmp"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a6",
+      "tabTitle": "6: Indexes & Explain",
+      "title": "Lab 6: Indexes, explain() and query plans",
+      "description": "Without an index MongoDB reads every document of the collection (<code>COLLSCAN</code>). A B-tree <strong>index</strong> turns that into an <code>IXSCAN</code> that touches only the matching keys. <code>explain(\"executionStats\")</code> shows the chosen plan and how many keys and documents were examined compared to how many were returned - the single most useful number in query tuning.",
+      "details": "<strong>Index rules to remember:</strong><ul><li>Only <code>_id</code> is indexed by default. Every index costs space and write time.</li><li><strong>Compound indexes</strong> follow the <em>ESR rule</em>: <strong>E</strong>quality fields first, then <strong>S</strong>ort fields, then <strong>R</strong>ange fields. An index on <code>{a,b}</code> also serves queries on <code>a</code> alone (prefix) but not on <code>b</code> alone.</li><li>A <strong>covered query</strong> is answered from the index only (<code>totalDocsExamined: 0</code>, stage <code>IXSCAN</code> under <code>PROJECTION_COVERED</code>).</li><li><strong>Unique</strong>, <strong>partial</strong> (<code>partialFilterExpression</code>), <strong>sparse</strong>, <strong>TTL</strong>, <strong>text</strong>, <strong>hashed</strong>, <strong>wildcard</strong> and <strong>2dsphere</strong> are index options/types.</li><li>Builds are online: since 4.2 an index build takes locks only at start and end. The query planner tries candidate plans in a trial and caches the winner (<code>$planCacheStats</code>).</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • A query without an index",
+          "tag": "COLLSCAN",
+          "explanation": "20 000 documents examined to return a few hundred: the plan is <code>COLLSCAN</code>. The only index is <code>_id_</code>.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.orders.getIndexes())'",
+            "mongosh --quiet shop --eval 'const e=db.orders.find({customerId:5}).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'"
+          ]
+        },
+        {
+          "title": "Step 2 • Create a single-field index",
+          "tag": "createIndex",
+          "explanation": "<code>createIndex</code> returns the name of the new index. The same query now uses <code>IXSCAN</code> + <code>FETCH</code>: keys examined equals documents returned.",
+          "commands": [
+            "mongosh --quiet shop --eval 'print(db.orders.createIndex({customerId:1}))'",
+            "mongosh --quiet shop --eval 'const e=db.orders.find({customerId:5}).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'"
+          ]
+        },
+        {
+          "title": "Step 3 • Compound index and the ESR rule",
+          "tag": "compound",
+          "explanation": "Equality on <code>status</code>, sort on <code>created</code>: the index <code>{status:1, created:-1}</code> returns the documents already in order, so there is <strong>no <code>SORT</code> stage</strong>. Compare the plan with and without it.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const e=db.orders.find({status:\"paid\"}).sort({created:-1}).limit(20).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'",
+            "mongosh --quiet shop --eval 'print(db.orders.createIndex({status:1, created:-1}))'",
+            "mongosh --quiet shop --eval 'const e=db.orders.find({status:\"paid\"}).sort({created:-1}).limit(20).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'"
+          ]
+        },
+        {
+          "title": "Step 4 • Covered query",
+          "tag": "covered",
+          "explanation": "When the filter and the projection use only indexed fields, and <code>_id</code> is excluded, MongoDB never touches the documents: <code>docsExamined: 0</code>.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const e=db.orders.find({customerId:5},{customerId:1,_id:0}).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'",
+            "mongosh --quiet shop --eval 'print(db.orders.createIndex({customerId:1, total:1}))'",
+            "mongosh --quiet shop --eval 'const e=db.orders.find({customerId:5},{customerId:1,total:1,_id:0}).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'"
+          ]
+        },
+        {
+          "title": "Step 5 • Unique and partial indexes",
+          "tag": "unique / partial",
+          "explanation": "A <strong>unique</strong> index rejects duplicates (<code>E11000</code>, on purpose in the third command). A <strong>partial</strong> index covers only documents that match a filter - smaller and cheaper, but the query must contain the filter to use it.",
+          "commands": [
+            "mongosh --quiet shop --eval 'print(db.customers.createIndex({email:1},{unique:true}))'",
+            "mongosh --quiet shop --eval 'print(db.customers.createIndex({country:1},{partialFilterExpression:{tier:\"enterprise\"}, name:\"country_enterprise\"}))'",
+            "mongosh --quiet shop --eval 'db.customers.insertOne({_id:5000, email:\"c1@example.com\"})'",
+            "mongosh --quiet shop --eval 'const e=db.customers.find({country:\"US\", tier:\"enterprise\"}).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'"
+          ]
+        },
+        {
+          "title": "Step 6 • hint, index statistics, sizes",
+          "tag": "$indexStats",
+          "explanation": "<code>hint()</code> forces an index (to compare). <code>$indexStats</code> counts how often each index was used by real queries since the server started (<code>explain</code> does not count) - an unused index is a candidate for removal. <code>totalIndexSize</code> shows what the indexes cost.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const e=db.orders.find({customerId:5}).hint({_id:1}).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'",
+            "mongosh --quiet shop --eval 'for(let i=0;i<5;i++){db.orders.find({customerId:i}).toArray()} db.orders.find({status:\"paid\"}).sort({created:-1}).limit(5).toArray(); printjson(db.orders.aggregate([{$indexStats:{}},{$project:{_id:0,name:1,ops:\"$accesses.ops\"}}]).toArray())'",
+            "mongosh --quiet shop --eval 'const s=db.orders.stats(); printjson({docs:s.count, dataSize:s.size, totalIndexSize:s.totalIndexSize, indexSizes:s.indexSizes})'"
+          ]
+        },
+        {
+          "title": "Step 7 • Hide an index, then drop it",
+          "tag": "hideIndex",
+          "explanation": "<code>hideIndex</code> keeps an index maintained but invisible to the planner - a safe way to test what happens if it is dropped, and to undo it instantly. With both <code>customerId</code> indexes hidden the query falls back to <code>COLLSCAN</code>; unhiding one brings <code>IXSCAN</code> back. The compound index is then dropped for good because <code>customerId_1</code> serves the same queries.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.orders.hideIndex(\"customerId_1\"); db.orders.hideIndex(\"customerId_1_total_1\"); print(\"both hidden\")'",
+            "mongosh --quiet shop --eval 'const e=db.orders.find({customerId:5}).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'",
+            "mongosh --quiet shop --eval 'db.orders.unhideIndex(\"customerId_1\"); print(\"customerId_1 visible again\")'",
+            "mongosh --quiet shop --eval 'const e=db.orders.find({customerId:5}).explain(\"executionStats\"); const x=e.executionStats; printjson({stages:JSON.stringify(e.queryPlanner.winningPlan).match(/\"stage\":\"[A-Z_]+\"/g).map(s=>s.slice(9,-1)), returned:x.nReturned, keysExamined:x.totalKeysExamined, docsExamined:x.totalDocsExamined, ms:x.executionTimeMillis})'",
+            "mongosh --quiet shop --eval 'print(db.orders.dropIndex(\"customerId_1_total_1\").ok); print(db.orders.getIndexes().map(i=>i.name))'"
+          ]
+        },
+        {
+          "title": "Step 8 • Plan cache and rejected plans",
+          "tag": "planCache",
+          "explanation": "When more than one index could serve a query, the planner runs the candidates in a short trial and caches the winner per <em>query shape</em> (the filter structure, not the values). <code>$planCacheStats</code> lists the entries; <code>explain(\"allPlansExecution\")</code> additionally shows the rejected plans and how far each got in the trial.",
+          "commands": [
+            "mongosh --quiet shop --eval 'for(let i=0;i<3;i++){db.orders.find({customerId:7+i, status:\"paid\"}).toArray()} printjson(db.orders.aggregate([{$planCacheStats:{}},{$project:{_id:0,queryHash:1,isActive:1,works:1,\"cachedPlan.stage\":1}}]).toArray())'",
+            "mongosh --quiet shop --eval 'const e=db.orders.find({customerId:7, status:\"paid\"}).explain(\"allPlansExecution\"); print(\"winning:\", e.queryPlanner.winningPlan.inputStage ? e.queryPlanner.winningPlan.inputStage.indexName : e.queryPlanner.winningPlan.stage, \" rejected plans:\", e.queryPlanner.rejectedPlans.length)'",
+            "mongosh --quiet shop --eval 'db.orders.getPlanCache().clear(); print(\"plan cache cleared\")'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a7",
+      "tabTitle": "7: WiredTiger Storage",
+      "title": "Lab 7: The WiredTiger storage engine - files, compression, cache, journal, checkpoints",
+      "description": "WiredTiger stores every collection and index in its own file, compresses data blocks (<code>snappy</code> for collections by default, prefix compression for indexes), keeps recently used pages in its <strong>cache</strong> (here limited to 1 GB by <code>--wiredTigerCacheSizeGB</code>), writes every change first to the <strong>journal</strong>, and takes a <strong>checkpoint</strong> every 60 seconds.",
+      "details": "<strong>How WiredTiger works:</strong><ul><li><strong>Document-level concurrency</strong>: optimistic, MVCC with snapshot isolation; a write conflict makes the later writer retry.</li><li><strong>Cache</strong>: default <code>max(50% of (RAM-1 GB), 256 MB)</code>. Dirty pages are written by eviction threads; the filesystem cache holds the compressed copy.</li><li><strong>Journal</strong> (write-ahead log) is flushed every 100 ms (<code>storage.journal.commitIntervalMs</code>) and at each <code>j:true</code> write. After a crash the server replays the journal from the last checkpoint.</li><li><strong>Checkpoint</strong>: a consistent on-disk snapshot of all files every 60 s (<code>--syncdelay</code>) and at clean shutdown.</li><li><strong>Compression</strong> per collection: <code>snappy</code> (fast), <code>zlib</code> / <code>zstd</code> (smaller), <code>none</code>. Chosen at creation time.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • Files of a collection",
+          "tag": "collection-*.wt",
+          "explanation": "<code>collStats</code> reports the file names (<code>wiredTiger.uri</code>) and the creation parameters, including the block compressor. <code>storage.indexDetails</code> does the same per index.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const s=db.orders.stats(); printjson({uri:s.wiredTiger.uri, compressor:s.wiredTiger.creationString.match(/block_compressor=[a-z]*/)[0], leaf_page_max:s.wiredTiger.creationString.match(/leaf_page_max=[0-9]*/)[0]})'",
+            "mongosh --quiet shop --eval 'const u=db.orders.stats().wiredTiger.uri.replace(\"statistics:table:\",\"\"); print(u)'",
+            "ls -l /data/db/collection-* | wc -l; ls -l /data/db/index-* | wc -l"
+          ]
+        },
+        {
+          "title": "Step 2 • Data size, storage size, compression",
+          "tag": "storageSize",
+          "explanation": "<code>size</code> is the BSON size of the documents, <code>storageSize</code> the compressed size of the file. <code>reusable</code> (<code>file bytes available for reuse</code>) is space inside the file that WiredTiger can reuse without growing it. Every number is in bytes.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const s=db.orders.stats(); printjson({count:s.count, avgObjSize:s.avgObjSize, size:s.size, storageSize:s.storageSize, reusable:s.wiredTiger[\"block-manager\"][\"file bytes available for reuse\"], ratio:(s.size/s.storageSize).toFixed(2)})'",
+            "mongosh --quiet shop --eval 'const s=db.customers.stats(); printjson({count:s.count, size:s.size, storageSize:s.storageSize, nindexes:s.nindexes, totalIndexSize:s.totalIndexSize})'"
+          ]
+        },
+        {
+          "title": "Step 3 • Compare compressors",
+          "tag": "block_compressor",
+          "explanation": "The same 20 000 orders are copied into collections created with <code>none</code>, <code>snappy</code>, <code>zlib</code> and <code>zstd</code>. The compressor is a <em>creation-time storage option</em>. <code>$out</code> / <code>insertMany</code> fills the new collection; after a <code>fsync</code> the file sizes are comparable.",
+          "commands": [
+            "mongosh --quiet shop --eval '[\"none\",\"snappy\",\"zlib\",\"zstd\"].forEach(c=>{db[\"o_\"+c].drop(); db.createCollection(\"o_\"+c,{storageEngine:{wiredTiger:{configString:\"block_compressor=\"+c}}}); db.orders.aggregate([{$match:{}},{$out:\"o_\"+c}])}); print(\"created\")'",
+            "mongosh --quiet shop --eval 'db.adminCommand({fsync:1}); [\"none\",\"snappy\",\"zlib\",\"zstd\"].forEach(c=>{const s=db[\"o_\"+c].stats(); print(c.padEnd(7), \"size\", s.size, \"storage\", s.storageSize)})'"
+          ]
+        },
+        {
+          "title": "Step 4 • The cache",
+          "tag": "wiredTiger.cache",
+          "explanation": "<code>maximum bytes configured</code> is the 1 GB set by the stack. <code>bytes currently in the cache</code> shows what is cached; <code>tracked dirty bytes</code> are modified pages not yet written. <code>pages read into cache</code> grows when data comes from disk.",
+          "commands": [
+            "mongosh --quiet --eval 'const c=db.serverStatus().wiredTiger.cache; printjson({max:c[\"maximum bytes configured\"], inCache:c[\"bytes currently in the cache\"], dirty:c[\"tracked dirty bytes in the cache\"], pagesRead:c[\"pages read into cache\"], pagesWritten:c[\"pages written from cache\"]})'",
+            "mongosh --quiet shop --eval 'db.orders.find({status:\"paid\"}).toArray().length; const c=db.serverStatus().wiredTiger.cache; print(\"pages requested from the cache:\", c[\"pages requested from the cache\"])'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, wiredTigerEngineRuntimeConfig:1}))'"
+          ]
+        },
+        {
+          "title": "Step 5 • The journal",
+          "tag": "journal",
+          "explanation": "The write-ahead log files are in <code>/data/db/journal</code>, preallocated (100 MB each) and recycled after a checkpoint. <code>wiredTiger.log</code> counts the bytes written to the journal and the sync calls.",
+          "commands": [
+            "ls -l /data/db/journal",
+            "du -sh /data/db/journal",
+            "mongosh --quiet --eval 'const l=db.serverStatus().wiredTiger.log; printjson({bytesWritten:l[\"log bytes written\"], payloadBytes:l[\"log bytes of payload data\"], syncOperations:l[\"log sync operations\"], maxFileSize:l[\"maximum log file size\"]})'"
+          ]
+        },
+        {
+          "title": "Step 6 • Checkpoints",
+          "tag": "checkpoint",
+          "explanation": "A checkpoint is taken every 60 seconds. <code>fsync</code> forces one immediately (<code>fsyncLock</code> is used for file-system snapshot backups - lab 18). The counter <code>total succeed number of checkpoints</code> (section <code>wiredTiger.checkpoint</code>) goes up by one.",
+          "commands": [
+            "mongosh --quiet --eval 'const c=db.serverStatus().wiredTiger.checkpoint; print(\"checkpoints succeeded:\", c[\"total succeed number of checkpoints\"], \" failed:\", c[\"total failed number of checkpoints\"])'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({fsync:1}).ok)'",
+            "mongosh --quiet --eval 'const c=db.serverStatus().wiredTiger.checkpoint; print(\"checkpoints succeeded:\", c[\"total succeed number of checkpoints\"], \" failed:\", c[\"total failed number of checkpoints\"])'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, syncdelay:1}).syncdelay)'"
+          ]
+        },
+        {
+          "title": "Step 7 • Validate a collection",
+          "tag": "validate",
+          "explanation": "<code>validate</code> reads every document and index entry and checks the structure. <code>full: true</code> also checks the BSON of each document. It is the first thing to run on a collection after a crash or suspected corruption.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const v=db.orders.validate({full:true}); printjson({valid:v.valid, nrecords:v.nrecords, nIndexes:v.nIndexes, errors:v.errors, warnings:v.warnings})'",
+            "mongosh --quiet shop --eval 'const v=db.customers.validate(); printjson({valid:v.valid, keysPerIndex:v.keysPerIndex})'"
+          ]
+        },
+        {
+          "title": "Step 8 • Free the space again",
+          "tag": "drop",
+          "explanation": "Dropping a collection returns its files to the operating system immediately (with <code>WiredTiger</code> the files are deleted after the drop commits and a checkpoint has run). The copies from step 3 are removed.",
+          "commands": [
+            "mongosh --quiet shop --eval '[\"none\",\"snappy\",\"zlib\",\"zstd\"].forEach(c=>db[\"o_\"+c].drop()); print(db.getCollectionNames())'",
+            "ls /data/db/collection-* | wc -l"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a8",
+      "tabTitle": "8: Monitoring & Profiler",
+      "title": "Lab 8: serverStatus, currentOp, the profiler, mongostat and mongotop",
+      "description": "MongoDB exposes its state in three layers: the <strong>commands</strong> <code>serverStatus</code> / <code>dbStats</code> / <code>currentOp</code> (instant values), the <strong>database profiler</strong> that records slow operations into <code>system.profile</code>, and the <strong>tools</strong> <code>mongostat</code> / <code>mongotop</code> that poll them once per second. The server also keeps its own <strong>FTDC</strong> data in <code>diagnostic.data</code>.",
+      "details": "<strong>What to watch:</strong><ul><li><code>opcounters</code> (insert / query / update / delete / command) and <code>connections.current</code> vs <code>available</code>.</li><li><code>globalLock.currentQueue</code>, <code>wiredTiger.cache</code> (dirty %, evictions), <code>metrics.queryExecutor</code> (<code>scanned</code> vs <code>scannedObjects</code>) and <code>opLatencies</code>.</li><li><strong>Profiler levels</strong>: 0 off, 1 only operations slower than <code>slowms</code>, 2 everything. The profiler writes to the capped collection <code>system.profile</code> of the database it was enabled on (1 MB default).</li><li><code>currentOp</code> lists running operations; <code>killOp</code> stops one.</li><li><strong>FTDC</strong> samples about 1 000 metrics per second into <code>diagnostic.data</code> (≈ 200 MB cap); MongoDB support reads it to analyse incidents after the fact.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • serverStatus sections",
+          "tag": "serverStatus",
+          "explanation": "<code>serverStatus</code> returns about 40 sections. The first command lists them, the second shows the ones used most often. Uptime, connections and operation counters are cumulative since the process started.",
+          "commands": [
+            "mongosh --quiet --eval 'print(Object.keys(db.serverStatus()).join(\" \"))'",
+            "mongosh --quiet --eval 'const s=db.serverStatus(); printjson({uptimeSec:s.uptime, connections:s.connections, opcounters:s.opcounters, network:s.network.numRequests})'"
+          ]
+        },
+        {
+          "title": "Step 2 • Memory, locks and queues",
+          "tag": "globalLock",
+          "explanation": "<code>extra_info</code> carries the process figures (<code>maximum_resident_set_kb</code>, threads, page faults, context switches); the <code>mem</code> section is empty on some platforms, such as an emulated container, so the process table is used as well. <code>globalLock.currentQueue</code> counts operations waiting for a lock: a persistently non-zero value means contention. <code>asserts</code> counts server errors since start.",
+          "commands": [
+            "grep -E 'VmRSS|VmSize|Threads' /proc/1/status",
+            "mongosh --quiet --eval 'const s=db.serverStatus(); printjson({queue:s.globalLock.currentQueue, activeClients:s.globalLock.activeClients, asserts:s.asserts, maxResidentKB:s.extra_info.maximum_resident_set_kb, threads:s.extra_info.threads})'",
+            "mongosh --quiet --eval 'printjson(db.serverStatus().opLatencies)'"
+          ]
+        },
+        {
+          "title": "Step 3 • A workload to look at",
+          "tag": "workload",
+          "explanation": "A loop of queries, updates and inserts on <code>shop</code> so that the counters and tools below show something. The loop writes marker documents into <code>shop.work</code>.",
+          "commands": [
+            "mongosh --quiet shop --eval 'for(let i=0;i<300;i++){db.orders.find({customerId:i%1000}).toArray(); db.work.insertOne({i:i,t:new Date()}); db.orders.updateOne({_id:1+i},{$inc:{rev:1}})} print(\"done\", db.work.countDocuments())'",
+            "mongosh --quiet --eval 'printjson(db.serverStatus().opcounters)'"
+          ]
+        },
+        {
+          "title": "Step 4 • Database profiler",
+          "tag": "setProfilingLevel",
+          "explanation": "Level 2 records <strong>every</strong> operation of <code>shop</code>. <code>system.profile</code> documents hold the command, the duration (<code>millis</code>), <code>keysExamined</code>, <code>docsExamined</code>, the plan summary and the client. Switch it off again afterwards - level 2 slows everything down.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.setProfilingLevel(2).was)'",
+            "mongosh --quiet shop --eval 'db.orders.find({customerId:77}).toArray(); db.orders.find({status:\"paid\"}).limit(5).toArray(); db.customers.findOne({_id:12}); print(\"ran\")'",
+            "mongosh --quiet shop --eval 'printjson(db.system.profile.find({ns:/shop\\.(orders|customers)$/, op:\"query\"},{op:1,ns:1,millis:1,planSummary:1,keysExamined:1,docsExamined:1,nreturned:1,_id:0}).sort({ts:-1}).limit(3).toArray())'",
+            "mongosh --quiet shop --eval 'db.setProfilingLevel(0); printjson(db.getProfilingStatus())'"
+          ]
+        },
+        {
+          "title": "Step 5 • Find the slowest operations",
+          "tag": "system.profile",
+          "explanation": "The profile collection is queried like any other: sort by <code>millis</code>, group by <code>planSummary</code>. <code>COLLSCAN</code> entries with a big <code>docsExamined</code> are index candidates (lab 6). It is a capped collection, so old entries disappear.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.system.profile.aggregate([{$match:{op:\"query\"}},{$group:{_id:\"$planSummary\", n:{$sum:1}, maxMs:{$max:\"$millis\"}, docs:{$sum:\"$docsExamined\"}}}]).toArray())'",
+            "mongosh --quiet shop --eval 'printjson(db.getCollectionInfos({name:\"system.profile\"})[0].options)'",
+            "mongosh --quiet shop --eval 'db.system.profile.drop(); print(\"dropped\")'"
+          ]
+        },
+        {
+          "title": "Step 6 • currentOp and killOp",
+          "tag": "currentOp",
+          "explanation": "A deliberately slow query runs in the background (<code>$where</code> with <code>sleep</code>, about 15 seconds). <code>currentOp</code> lists it with its <code>opid</code> and running time; <code>killOp</code> stops it. The killed client prints an <em>operation was interrupted</em> error.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.orders.find({$where:\"sleep(100) || true\"}).limit(150).itcount()' > /tmp/slow.out 2>&1 &",
+            "sleep 2; mongosh --quiet --eval 'printjson(db.currentOp({ns:\"shop.orders\", op:\"query\", active:true}).inprog.map(o=>({opid:o.opid, secs:o.secs_running, ns:o.ns, planSummary:o.planSummary})))'",
+            "mongosh --quiet --eval 'const o=db.currentOp({ns:\"shop.orders\", op:\"query\", active:true}).inprog[0]; printjson(db.killOp(o.opid).ok)'",
+            "sleep 1; cat /tmp/slow.out | head -3; rm -f /tmp/slow.out"
+          ]
+        },
+        {
+          "title": "Step 7 • mongostat and mongotop",
+          "tag": "mongostat",
+          "explanation": "<code>mongostat</code> prints one line per second: operation counters (<code>insert query update delete getmore command</code>), cache % (<code>dirty used</code>), connections, network. <code>mongotop</code> shows time spent per collection in reads and writes. Both stop after the given number of rows.",
+          "commands": [
+            "mongostat --rowcount 3 1",
+            "mongotop --rowcount 2 1 2>&1 | head -20"
+          ]
+        },
+        {
+          "title": "Step 8 • FTDC - the flight recorder",
+          "tag": "diagnostic.data",
+          "explanation": "The files in <code>diagnostic.data</code> are binary, compressed metric streams; they are attached to support cases. <code>diagnosticDataCollectionEnabled</code> and the retention are parameters. The newest file is the one being written.",
+          "commands": [
+            "ls -lh /data/db/diagnostic.data | head -6",
+            "du -sh /data/db/diagnostic.data",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, diagnosticDataCollectionEnabled:1, diagnosticDataCollectionPeriodMillis:1, diagnosticDataCollectionDirectorySizeMB:1}))'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a9",
+      "tabTitle": "9: Transactions (2 terminals)",
+      "title": "Lab 9: Transactions, write conflicts and concurrency (two terminals)",
+      "description": "A single-document write is always atomic. <strong>Multi-document ACID transactions</strong> (replica sets, since 4.0) use WiredTiger <em>snapshot isolation</em>: a transaction sees one consistent snapshot, takes no read locks, and conflicts are detected at <strong>write time</strong>. The labs use <strong>T1</strong> (top) and <strong>T2</strong> (bottom).",
+      "details": "<strong>Rules:</strong><ul><li>Transactions need a <em>session</em>; <code>session.withTransaction(fn)</code> retries on transient errors.</li><li>Two transactions that update the same document: the second one gets <code>WriteConflict</code> (<code>TransientTransactionError</code>) immediately. A <em>non-transactional</em> write to a document locked by a transaction waits until it ends.</li><li>A transaction lives at most <code>transactionLifetimeLimitSeconds</code> (60 s) and takes the locks it needs for at most <code>maxTransactionLockRequestTimeoutMillis</code> (5 ms) before failing.</li><li><code>readConcern</code>: <code>local</code>, <code>majority</code>, <code>snapshot</code>; <code>writeConcern</code> <code>w:1</code>, <code>majority</code>, <code>j:true</code>. In a transaction they are set at the start and for the commit.</li></ul>",
+      "splitTerminal": true,
+      "steps": [
+        {
+          "title": "Step 1 • Single-document atomicity - T1",
+          "tag": "atomic",
+          "explanation": "One <code>updateOne</code> with <code>$inc</code> and <code>$push</code> is atomic <em>even though it changes two fields</em>: no reader ever sees only half of it. This is why embedded documents (lab 3) often make transactions unnecessary. <code>findOneAndUpdate</code> returns the document in the same atomic step.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.accounts.deleteMany({})); db.accounts.insertMany([{_id:\"A\",balance:100,log:[]},{_id:\"B\",balance:50,log:[]}]).insertedIds'",
+            "mongosh --quiet shop --eval 'printjson(db.accounts.findOneAndUpdate({_id:\"A\"},{$inc:{balance:-30}, $push:{log:\"out 30\"}},{returnDocument:\"after\"}))'"
+          ],
+          "targetTerminal": 1
+        },
+        {
+          "title": "Step 2 • A transaction commits both changes - T1",
+          "tag": "withTransaction",
+          "explanation": "20 move from A to B: two updates, one transaction. <code>withTransaction</code> starts, runs the callback, commits and retries on transient errors. The sum of both balances is the same before and after (after step 1: A 70 + B 50, after this step: A 50 + B 70).",
+          "commands": [
+            "mongosh --quiet --eval 'const s=db.getMongo().startSession(); const a=s.getDatabase(\"shop\").accounts; s.withTransaction(()=>{a.updateOne({_id:\"A\"},{$inc:{balance:-20}}); a.updateOne({_id:\"B\"},{$inc:{balance:20}})},{readConcern:{level:\"snapshot\"},writeConcern:{w:\"majority\"}}); s.endSession(); printjson(db.getSiblingDB(\"shop\").accounts.find({},{log:0}).toArray())'"
+          ],
+          "targetTerminal": 1
+        },
+        {
+          "title": "Step 3 • Abort leaves nothing behind - T1",
+          "tag": "abortTransaction",
+          "explanation": "An error inside the transaction (here a deliberate <code>throw</code>) aborts it; the first update is rolled back. Nothing is visible outside.",
+          "commands": [
+            "mongosh --quiet --eval 'const s=db.getMongo().startSession(); s.startTransaction(); const a=s.getDatabase(\"shop\").accounts; a.updateOne({_id:\"A\"},{$inc:{balance:-1000}}); print(\"inside:\", a.findOne({_id:\"A\"}).balance); s.abortTransaction(); s.endSession(); print(\"after abort:\", db.getSiblingDB(\"shop\").accounts.findOne({_id:\"A\"}).balance)'"
+          ],
+          "targetTerminal": 1
+        },
+        {
+          "title": "Step 4 • A transaction holds a document - T1",
+          "tag": "lock holder",
+          "explanation": "T1 updates account A inside a transaction and <strong>waits 20 seconds before committing</strong>. <strong>Start this, then go to step 5 in T2 at once.</strong> The change is invisible to everybody else until the commit.",
+          "commands": [
+            "mongosh --quiet --eval 'const s=db.getMongo().startSession(); s.startTransaction({readConcern:{level:\"snapshot\"},writeConcern:{w:\"majority\"}}); s.getDatabase(\"shop\").accounts.updateOne({_id:\"A\"},{$inc:{balance:5}}); print(\"T1 holds A, sleeping 20 s\"); sleep(20000); s.commitTransaction(); s.endSession(); print(\"T1 committed\")'"
+          ],
+          "targetTerminal": 1
+        },
+        {
+          "title": "Step 5 • What T2 sees while T1 holds the document - T2",
+          "tag": "isolation",
+          "explanation": "A normal read in T2 is <strong>not blocked</strong> and returns the old balance (snapshot isolation, no dirty read). <code>currentOp</code> lists the transaction and <code>serverStatus().transactions</code> counts them.",
+          "commands": [
+            "mongosh --quiet shop --eval 'print(\"balance of A seen by T2:\", db.accounts.findOne({_id:\"A\"}).balance)'",
+            "mongosh --quiet --eval 'printjson(db.currentOp({\"transaction\":{$exists:true}}).inprog.map(o=>({active:o.active, txnNumber:o.transaction.parameters.txnNumber, readConcern:o.transaction.parameters.readConcern.level, timeOpenMicros:o.transaction.timeOpenMicros})))'",
+            "mongosh --quiet --eval 'const t=db.serverStatus().transactions; printjson({currentActive:t.currentActive, currentOpen:t.currentOpen, totalStarted:t.totalStarted, totalCommitted:t.totalCommitted, totalAborted:t.totalAborted})'"
+          ],
+          "targetTerminal": 2
+        },
+        {
+          "title": "Step 6 • A second transaction conflicts - T2",
+          "tag": "WriteConflict",
+          "explanation": "T2 tries to update the same document inside its own transaction. The write fails at once with <code>WriteConflict</code> and the error label <code>TransientTransactionError</code> - the application is expected to retry the whole transaction. This step fails on purpose.",
+          "commands": [
+            "mongosh --quiet --eval 'const s=db.getMongo().startSession(); s.startTransaction(); try { s.getDatabase(\"shop\").accounts.updateOne({_id:\"A\"},{$inc:{balance:1}}) } catch(e) { print(e.codeName, e.errorLabels) } try { s.abortTransaction() } catch(e) {} s.endSession()'"
+          ],
+          "targetTerminal": 2
+        },
+        {
+          "title": "Step 7 • A plain write waits - T2",
+          "tag": "write waits",
+          "explanation": "A write <em>outside</em> a transaction to the held document is not rejected: the server retries internally until T1 commits or aborts, so the command returns only after T1's commit. Run it while T1 is still sleeping and look at the elapsed time.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const t0=Date.now(); db.accounts.updateOne({_id:\"A\"},{$inc:{balance:1}}); print(\"plain update took\", Date.now()-t0, \"ms\")'",
+            "mongosh --quiet shop --eval 'print(\"balance of A now:\", db.accounts.findOne({_id:\"A\"}).balance)'"
+          ],
+          "targetTerminal": 2
+        },
+        {
+          "title": "Step 8 • Limits and tuning - T2",
+          "tag": "limits",
+          "explanation": "<code>transactionLifetimeLimitSeconds</code> aborts long transactions; <code>maxTransactionLockRequestTimeoutMillis</code> is how long a transaction waits for a lock; the oplog entry limit means a transaction may not exceed 16 MB of changes per entry (it is split into several since 4.2). Clean up the sample data.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getParameter:1, transactionLifetimeLimitSeconds:1, maxTransactionLockRequestTimeoutMillis:1, transactionSizeLimitBytes:1}))'",
+            "mongosh --quiet shop --eval 'db.accounts.drop(); print(\"dropped\")'"
+          ],
+          "targetTerminal": 2
+        }
+      ]
+    },
+    {
+      "id": "a10",
+      "tabTitle": "10: Aggregation",
+      "title": "Lab 10: The aggregation pipeline",
+      "description": "An <strong>aggregation pipeline</strong> is a list of stages; each stage transforms the stream of documents and passes it on: <code>$match</code> filters, <code>$group</code> aggregates, <code>$lookup</code> joins, <code>$unwind</code> flattens arrays, <code>$sort</code> / <code>$limit</code> / <code>$project</code> shape the result, <code>$merge</code> / <code>$out</code> write it to a collection. The labs use the sample database <code>shop</code> from lab 3.",
+      "details": "<strong>Pipeline performance rules:</strong><ul><li><strong>Filter early.</strong> A leading <code>$match</code> (and <code>$sort</code>) can use an index; the optimizer also moves a later <code>$match</code> forward when it can.</li><li>A pipeline stage that must see all input (<code>$group</code>, <code>$sort</code> without index, <code>$bucket</code>) is limited to <strong>100 MB of RAM</strong> unless <code>allowDiskUse</code> is set (on by default since 6.0 via <code>allowDiskUseByDefault</code>).</li><li>The output document is limited to 16 MB; use <code>$merge</code> to write the result instead of returning it.</li><li><code>$lookup</code> is a left outer join; for good performance the foreign field must be indexed.</li><li><code>explain()</code> works for pipelines and shows which stages were pushed down into the query layer.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • $match, $group, $sort",
+          "tag": "$group",
+          "explanation": "Revenue per order status: filter, group by <code>status</code>, sum the totals and count the orders, sort by revenue. <code>$sum: 1</code> counts documents.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.orders.aggregate([{$group:{_id:\"$status\", orders:{$sum:1}, revenue:{$sum:\"$total\"}, avg:{$avg:\"$total\"}}},{$sort:{revenue:-1}}]).toArray())'",
+            "mongosh --quiet shop --eval 'printjson(db.orders.aggregate([{$match:{status:\"paid\", total:{$gte:200}}},{$count:\"bigPaidOrders\"}]).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 2 • $unwind the embedded items",
+          "tag": "$unwind",
+          "explanation": "<code>$unwind</code> produces one document per array element, so each order line becomes its own document. Group by <code>sku</code> to find the best-selling products by revenue.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.orders.aggregate([{$unwind:\"$items\"},{$group:{_id:\"$items.sku\", units:{$sum:\"$items.qty\"}, revenue:{$sum:{$multiply:[\"$items.qty\",\"$items.price\"]}}}},{$sort:{revenue:-1}},{$limit:5}]).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 3 • $lookup - a join",
+          "tag": "$lookup",
+          "explanation": "Orders reference customers by <code>customerId</code>. <code>$lookup</code> fetches the matching customer into an array field; <code>$unwind</code> turns that one-element array into an object. Here: revenue per customer country.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.orders.aggregate([{$match:{status:\"paid\"}},{$lookup:{from:\"customers\", localField:\"customerId\", foreignField:\"_id\", as:\"c\"}},{$unwind:\"$c\"},{$group:{_id:\"$c.country\", orders:{$sum:1}, revenue:{$sum:\"$total\"}}},{$sort:{revenue:-1}}]).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 4 • Dates and $bucket",
+          "tag": "$dateToString",
+          "explanation": "<code>$dateToString</code> and the other date operators group by month; <code>$bucket</code> sorts a value into ranges. Both are computed in the server, no data leaves it.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.orders.aggregate([{$group:{_id:{$dateToString:{format:\"%Y-%m\", date:\"$created\"}}, orders:{$sum:1}}},{$sort:{_id:1}},{$limit:4}]).toArray())'",
+            "mongosh --quiet shop --eval 'printjson(db.orders.aggregate([{$bucket:{groupBy:\"$total\", boundaries:[0,100,200,300,400,1000], default:\"other\", output:{orders:{$sum:1}}}}]).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 5 • $facet - several pipelines in one pass",
+          "tag": "$facet",
+          "explanation": "<code>$facet</code> runs several sub-pipelines over the <em>same</em> input and returns one document with one array per sub-pipeline - typical for a search page with counts and results.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.customers.aggregate([{$match:{tier:\"pro\"}},{$facet:{byCountry:[{$group:{_id:\"$country\", n:{$sum:1}}},{$sort:{n:-1}}], newest:[{$sort:{created:-1}},{$limit:2},{$project:{name:1,created:1}}], total:[{$count:\"n\"}]}}]).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 6 • Window functions",
+          "tag": "$setWindowFields",
+          "explanation": "<code>$setWindowFields</code> computes over a sliding window without collapsing the documents: a running total and the rank of each customer by revenue inside their country.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.orders.aggregate([{$group:{_id:\"$customerId\", revenue:{$sum:\"$total\"}}},{$lookup:{from:\"customers\", localField:\"_id\", foreignField:\"_id\", as:\"c\"}},{$unwind:\"$c\"},{$setWindowFields:{partitionBy:\"$c.country\", sortBy:{revenue:-1}, output:{rank:{$rank:{}}, running:{$sum:\"$revenue\", window:{documents:[\"unbounded\",\"current\"]}}}}},{$match:{rank:{$lte:1}}},{$project:{_id:1,country:\"$c.country\",revenue:1,rank:1,running:1}},{$sort:{country:1}}]).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 7 • $merge - materialize the result",
+          "tag": "$merge",
+          "explanation": "<code>$merge</code> writes the pipeline result into a collection, inserting or updating by key - a <em>materialized view</em> you can refresh at any time. <code>$out</code> replaces the target. The result is an ordinary collection.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.orders.aggregate([{$match:{status:{$ne:\"cancelled\"}}},{$group:{_id:{$dateToString:{format:\"%Y-%m\", date:\"$created\"}}, orders:{$sum:1}, revenue:{$sum:\"$total\"}}},{$merge:{into:\"monthly_sales\", on:\"_id\", whenMatched:\"replace\", whenNotMatched:\"insert\"}}]); printjson(db.monthly_sales.find().sort({_id:1}).limit(3).toArray()); print(db.monthly_sales.countDocuments(), \"months\")'"
+          ]
+        },
+        {
+          "title": "Step 8 • explain a pipeline and use an index",
+          "tag": "explain",
+          "explanation": "A pipeline that starts with <code>$match</code> and <code>$sort</code> on an indexed field uses <code>IXSCAN</code>; the later stages run on the result. Without the index the same pipeline reads the whole collection.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const e=db.orders.explain(\"executionStats\").aggregate([{$match:{status:\"paid\"}},{$sort:{created:-1}},{$limit:3},{$project:{total:1}}]); const x=e.stages ? e.stages[0].$cursor.executionStats : e.executionStats; printjson({keys:x.totalKeysExamined, docs:x.totalDocsExamined, returned:x.nReturned})'",
+            "mongosh --quiet shop --eval 'const e=db.orders.explain(\"queryPlanner\").aggregate([{$group:{_id:\"$status\", n:{$sum:1}}}]); print(Object.keys(e).join(\", \")); print(JSON.stringify((e.stages||[e])[0]).slice(0,160))'",
+            "mongosh --quiet shop --eval 'db.monthly_sales.drop(); print(\"monthly_sales dropped\")'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a11",
+      "tabTitle": "11: Schema & Data Lifecycle",
+      "title": "Lab 11: Schema validation, TTL, capped and time series collections",
+      "description": "MongoDB is <em>schema-flexible</em>, not schema-less: a collection can carry a <strong>validator</strong> (<code>$jsonSchema</code>) that enforces types, required fields and ranges, with <code>validationLevel</code> and <code>validationAction</code> controlling how strict it is. Other collection types manage the lifecycle of data: <strong>TTL</strong> indexes delete old documents, <strong>capped</strong> collections keep the newest N bytes, <strong>time series</strong> collections store measurements compactly.",
+      "details": "<strong>Collection types and settings:</strong><ul><li><code>validationLevel</code>: <code>strict</code> (all inserts and updates, default), <code>moderate</code> (updates only for documents that already conform), <code>off</code>. <code>validationAction</code>: <code>error</code> (reject) or <code>warn</code> (log only).</li><li><strong>TTL index</strong>: a single-field index on a date with <code>expireAfterSeconds</code>. A background thread (<code>ttlMonitorSleepSecs</code>, default 60 s) removes expired documents.</li><li><strong>Capped</strong>: fixed size (and optionally document count), insertion order, oldest documents are overwritten automatically; deleting or growing single documents is possible since 5.0 but discouraged.</li><li><strong>Time series</strong>: <code>timeField</code>, optional <code>metaField</code> and <code>granularity</code>; documents are bucketed internally and compressed; ideal for sensor and metric data.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • Create a collection with a validator",
+          "tag": "$jsonSchema",
+          "explanation": "<code>products</code> requires <code>sku</code> (string), <code>price</code> (number, at least 0) and <code>stock</code> (integer); extra fields are allowed. <code>getCollectionInfos</code> shows the stored validator.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.products.drop(); db.createCollection(\"products\",{validator:{$jsonSchema:{bsonType:\"object\", required:[\"sku\",\"price\",\"stock\"], properties:{sku:{bsonType:\"string\", pattern:\"^SKU[0-9]+$\"}, price:{bsonType:[\"double\",\"int\",\"decimal\"], minimum:0}, stock:{bsonType:\"int\", minimum:0}}}}}); print(\"validationLevel:\", db.getCollectionInfos({name:\"products\"})[0].options.validationLevel || \"strict (default)\", \" validationAction:\", db.getCollectionInfos({name:\"products\"})[0].options.validationAction || \"error (default)\")'",
+            "mongosh --quiet shop --eval 'printjson(db.products.insertOne({sku:\"SKU1\", price:9.5, stock:NumberInt(10)}).acknowledged)'"
+          ]
+        },
+        {
+          "title": "Step 2 • Documents the validator rejects (on purpose)",
+          "tag": "reject",
+          "explanation": "Three failures: a negative price, a missing <code>stock</code>, a wrongly formatted <code>sku</code> (the third command prints only the code and message). The server answers <code>MongoServerError: Document failed validation</code> (code 121) and <code>errInfo</code> names the failing rule - the first two commands print it. <code>stock</code> must be a BSON <em>int</em>: in <code>mongosh</code> a plain number is a double, so integer values are written with <code>NumberInt()</code>.",
+          "commands": [
+            "mongosh --quiet shop --eval 'try { db.products.insertOne({sku:\"SKU2\", price:-1, stock:NumberInt(1)}) } catch(e) { print(e.code, e.message); printjson(e.errInfo.details.schemaRulesNotSatisfied[0].propertiesNotSatisfied[0].propertyName) }'",
+            "mongosh --quiet shop --eval 'try { db.products.insertOne({sku:\"SKU3\", price:5}) } catch(e) { print(e.code, e.message); printjson(e.errInfo.details.schemaRulesNotSatisfied[0].missingProperties) }'",
+            "mongosh --quiet shop --eval 'try { db.products.insertOne({sku:\"bad\", price:5, stock:NumberInt(1)}) } catch(e) { print(e.code, e.message) }'"
+          ]
+        },
+        {
+          "title": "Step 3 • warn instead of error; change the validator",
+          "tag": "collMod",
+          "explanation": "<code>collMod</code> changes the validator of an existing collection. With <code>validationAction: \"warn\"</code> a bad document is accepted and a line is written to the log - useful when rolling out a schema to a collection that has old data.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.runCommand({collMod:\"products\", validationAction:\"warn\"}).ok)'",
+            "mongosh --quiet shop --eval 'print(db.products.insertOne({sku:\"SKU4\", price:-7, stock:NumberInt(1)}).acknowledged)'",
+            "jq -c 'select(.msg==\"Document would fail validation\") | {s, c, ns:.attr.namespace, doc:.attr.document.sku}' /var/log/mongodb/mongod.log | tail -2",
+            "mongosh --quiet shop --eval 'db.runCommand({collMod:\"products\", validationAction:\"error\"}); db.products.deleteOne({sku:\"SKU4\"}); print(\"back to error\")'"
+          ]
+        },
+        {
+          "title": "Step 4 • TTL index",
+          "tag": "expireAfterSeconds",
+          "explanation": "A TTL index of 5 seconds on <code>createdAt</code>. The monitor normally wakes every 60 s; here <code>ttlMonitorSleepSecs</code> is set to 5 so the effect is visible quickly. Five documents are inserted, one with a date in the past, and the collection is watched for 15 seconds. The parameter is reset afterwards.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.sessions.drop(); db.sessions.createIndex({createdAt:1},{expireAfterSeconds:5}); db.adminCommand({setParameter:1, ttlMonitorSleepSecs:5}); db.sessions.insertMany([1,2,3,4].map(i=>({_id:i, createdAt:new Date()}))); db.sessions.insertOne({_id:99, createdAt:new Date(Date.now()-3600000)}); print(\"inserted\", db.sessions.countDocuments())'",
+            "mongosh --quiet shop --eval 'for(let i=0;i<5;i++){print(new Date().toISOString().slice(11,19), \"documents:\", db.sessions.countDocuments()); sleep(4000)}'",
+            "mongosh --quiet shop --eval 'db.adminCommand({setParameter:1, ttlMonitorSleepSecs:60}); db.sessions.drop(); print(\"reset\")'"
+          ]
+        },
+        {
+          "title": "Step 5 • Capped collection",
+          "tag": "capped",
+          "explanation": "A capped collection of 4 KB (and at most 5 documents): after the sixth insert the oldest document is overwritten. Reads return the documents in insertion order (<code>n: 4</code> to <code>8</code> below). Since MongoDB 5.0 single documents <em>can</em> be deleted and updates may grow a document (older versions refused both), but the manual still advises against it: a capped collection is meant to be append-only, and an updated or deleted document leaves a hole that is not reused until it is overwritten.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.recent.drop(); db.createCollection(\"recent\",{capped:true, size:4096, max:5}); for(let i=1;i<=8;i++){db.recent.insertOne({n:i})} printjson(db.recent.find({},{_id:0}).toArray()); printjson(db.recent.isCapped())'",
+            "mongosh --quiet shop --eval 'printjson(db.recent.deleteOne({n:5})); printjson(db.recent.find({},{_id:0}).toArray().map(d=>d.n))'",
+            "mongosh --quiet shop --eval 'printjson(db.getCollectionInfos({name:\"recent\"})[0].options); db.recent.drop()'"
+          ]
+        },
+        {
+          "title": "Step 6 • Time series collection",
+          "tag": "timeseries",
+          "explanation": "<code>timeField</code> is required, <code>metaField</code> names the field that identifies the source (a sensor), <code>granularity</code> hints at the arrival rate. The server stores measurements in compressed <em>buckets</em> (an internal <code>system.buckets.cpu</code> collection that, since 8.0, cannot be accessed directly; the statistics are in <code>stats().timeseries</code>). A TTL on the collection (<code>expireAfterSeconds</code>) removes old buckets.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.cpu.drop(); db.createCollection(\"cpu\",{timeseries:{timeField:\"ts\", metaField:\"host\", granularity:\"seconds\"}}); const b=[]; for(let i=0;i<2000;i++){b.push({ts:new Date(Date.UTC(2026,0,1)+i*10000), host:\"h\"+(i%4), load:Math.round(Math.random()*100)/10})} db.cpu.insertMany(b); print(db.cpu.countDocuments(), \"measurements\")'",
+            "mongosh --quiet shop --eval 'printjson(db.getCollectionInfos({name:\"cpu\"})[0].options.timeseries); print(db.getCollectionNames().filter(n=>/cpu/.test(n)))'",
+            "mongosh --quiet shop --eval 'const t=db.cpu.stats().timeseries; printjson({bucketCount:t.bucketCount, numMeasurementsCommitted:t.numMeasurementsCommitted, avgNumMeasurementsPerCommit:t.avgNumMeasurementsPerCommit})'",
+            "mongosh --quiet shop --eval 'printjson(db.cpu.aggregate([{$group:{_id:\"$host\", avg:{$avg:\"$load\"}, max:{$max:\"$load\"}}},{$sort:{_id:1}}]).toArray().map(d=>({host:d._id,avg:Math.round(d.avg*100)/100,max:d.max})))'"
+          ]
+        },
+        {
+          "title": "Step 7 • Compare the storage",
+          "tag": "storageSize",
+          "explanation": "The same 2 000 measurements in a time series collection and in an ordinary collection: the time series storage is much smaller. <code>timeseries</code> in the collection stats reports buckets and their average size.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.cpu_plain.drop(); db.cpu_plain.insertMany(db.cpu.find({},{_id:0}).toArray()); const a=db.cpu.stats(), p=db.cpu_plain.stats(); print(\"time series: size\", a.size, \"storage\", a.storageSize, \"| plain: size\", p.size, \"storage\", p.storageSize); printjson({buckets:a.timeseries.bucketCount, avgBucketSize:a.timeseries.avgBucketSize})'",
+            "mongosh --quiet shop --eval 'db.cpu_plain.drop(); db.cpu.drop(); print(db.getCollectionNames())'"
+          ]
+        },
+        {
+          "title": "Step 8 • Unique keys, default values, and cleaning up",
+          "tag": "constraints",
+          "explanation": "MongoDB has no foreign keys or defaults. Uniqueness is a unique index (lab 6); \"defaults\" are set by the application or by a pipeline update. Drop the validated collection to leave the database as it was after lab 3.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.products.drop(); print(db.getCollectionNames())'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a12",
+      "tabTitle": "12: Oplog & Change Streams",
+      "title": "Lab 12: The oplog and change streams",
+      "description": "Every write on a replica-set primary is recorded as an entry in the <strong>oplog</strong> (<code>local.oplog.rs</code>), a capped collection that secondaries tail to stay in sync. <strong>Change streams</strong> expose the same information to applications through a supported API: <code>watch()</code> returns a cursor of change events that survives restarts via a <em>resume token</em>.",
+      "details": "<strong>Oplog facts:</strong><ul><li>Entries are <em>idempotent</em>: an <code>$inc</code> is stored as the resulting <code>$set</code>, so replaying an entry twice gives the same result. This is what makes point-in-time recovery (lab 14) possible.</li><li>The size is set by <code>--oplogSize</code> (256 MB here). The <strong>oplog window</strong> is the time between its oldest and newest entry; a secondary that is offline longer than the window needs a full resync.</li><li><code>op</code>: <code>i</code> insert, <code>u</code> update, <code>d</code> delete, <code>c</code> command (create, drop, ...), <code>n</code> no-op (heartbeat).</li><li><strong>Change streams</strong> (<code>watch()</code>) need a replica set or sharded cluster, read the oplog internally, support filters through a pipeline, <code>fullDocument: \"updateLookup\"</code> and pre/post images (<code>changeStreamPreAndPostImages</code>).</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • The oplog collection",
+          "tag": "oplog.rs",
+          "explanation": "The oplog is capped (see <code>maxSize</code>). <code>rs.printReplicationInfo()</code> prints the size, the used space and the <strong>oplog window</strong> (<em>log length start to end</em>).",
+          "commands": [
+            "mongosh --quiet --eval 'const s=db.getSiblingDB(\"local\").oplog.rs.stats(); printjson({capped:s.capped, maxSizeMB:Math.round(s.maxSize/1048576), sizeMB:Math.round(s.size/1048576), count:s.count})'",
+            "mongosh --quiet --eval 'rs.printReplicationInfo()'"
+          ]
+        },
+        {
+          "title": "Step 2 • What a write looks like in the oplog",
+          "tag": "ts / op / ns / o",
+          "explanation": "An insert, an <code>$inc</code> update and a delete on a scratch collection, followed by the three oplog entries. <code>ts</code> is the timestamp (seconds + counter), <code>o</code> the operation, and for updates <code>o2</code> the filter. Note how the update is recorded as a <em>diff</em> (<code>$v: 2</code>, <code>diff.u</code> = updated fields) with the <em>resulting</em> value 6, not the increment 5.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.demo.drop(); db.demo.insertOne({_id:1, n:1, tag:\"x\"}); db.demo.updateOne({_id:1},{$inc:{n:5}}); db.demo.deleteOne({_id:1}); print(\"done\")'",
+            "mongosh --quiet --eval 'const o=db.getSiblingDB(\"local\").oplog.rs.find({ns:\"shop.demo\"},{_id:0,op:1,ns:1,o:1,o2:1}).sort({$natural:-1}).limit(3).toArray().reverse(); o.forEach(x=>print(JSON.stringify(x)))'"
+          ]
+        },
+        {
+          "title": "Step 3 • Idempotent: an $inc becomes a $set",
+          "tag": "idempotent",
+          "explanation": "<code>$inc</code> is not idempotent, but the oplog entry is: it stores the <em>resulting value</em>. Replaying it twice leaves the same state. A multi-document update is split into one entry per document.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.demo.insertMany([{_id:1,n:1},{_id:2,n:1},{_id:3,n:1}]); db.demo.updateMany({},{$inc:{n:10}}); const o=db.getSiblingDB(\"local\").oplog.rs.find({ns:\"shop.demo\", op:\"u\"}).sort({$natural:-1}).limit(3).toArray().reverse(); o.forEach(x=>print(JSON.stringify(x.o), JSON.stringify(x.o2)))'"
+          ]
+        },
+        {
+          "title": "Step 4 • Open a change stream in the background",
+          "tag": "watch()",
+          "explanation": "A background <code>mongosh</code> watches <code>shop.demo</code> for 12 seconds and writes every event to <code>/tmp/cs.out</code>. <code>tryNext()</code> returns <code>null</code> when no event is pending, so the loop ends on time. Run the next step while it is running.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const cs=db.demo.watch([],{fullDocument:\"updateLookup\"}); const end=Date.now()+12000; while(Date.now()<end){const e=cs.tryNext(); if(e){print(JSON.stringify({op:e.operationType, key:e.documentKey, doc:e.fullDocument, upd:e.updateDescription&&e.updateDescription.updatedFields}))} else {sleep(200)}} cs.close()' > /tmp/cs.out 2>&1 &"
+          ]
+        },
+        {
+          "title": "Step 5 • Make changes while it listens",
+          "tag": "events",
+          "explanation": "An insert, an update, a replace and a delete. Each produces an event with <code>operationType</code> and <code>documentKey</code>; with <code>updateLookup</code> the full current document is added. After 12 seconds the file contains the events.",
+          "commands": [
+            "sleep 2; mongosh --quiet shop --eval 'db.demo.insertOne({_id:10,n:1}); db.demo.updateOne({_id:10},{$set:{n:2}}); db.demo.replaceOne({_id:10},{n:3,replaced:true}); db.demo.deleteOne({_id:10}); print(\"changes made\")'",
+            "sleep 12; cat /tmp/cs.out"
+          ]
+        },
+        {
+          "title": "Step 6 • Filter the stream and resume",
+          "tag": "resumeToken",
+          "explanation": "A pipeline restricts events (here: only inserts of documents with <code>n &gt; 100</code>). Every event carries a resume token in <code>_id</code>; a stream started with <code>resumeAfter</code> continues exactly after that event - this is how consumers survive restarts without losing or repeating events.",
+          "commands": [
+            "mongosh --quiet shop --eval 'const cs=db.demo.watch([{$match:{operationType:\"insert\",\"fullDocument.n\":{$gt:100}}}]); cs.disableBlockWarnings(); db.demo.insertMany([{_id:20,n:5},{_id:21,n:500},{_id:22,n:900}]); const a=cs.next(); print(\"first event:\", a.documentKey._id); const tok=a._id; const b=cs.next(); print(\"second event:\", b.documentKey._id); cs.close(); const r=db.demo.watch([{$match:{operationType:\"insert\"}}],{resumeAfter:tok}); r.disableBlockWarnings(); print(\"resumed after first, gets:\", r.next().documentKey._id); r.close()'"
+          ]
+        },
+        {
+          "title": "Step 7 • Pre- and post-images",
+          "tag": "changeStreamPreAndPostImages",
+          "explanation": "With <code>changeStreamPreAndPostImages</code> enabled on the collection, an event can carry the document <em>before</em> the change (<code>fullDocumentBeforeChange</code>). The server stores the images in <code>config.system.preimages</code> and expires them.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.runCommand({collMod:\"demo\", changeStreamPreAndPostImages:{enabled:true}}); const cs=db.demo.watch([],{fullDocumentBeforeChange:\"whenAvailable\", fullDocument:\"whenAvailable\"}); cs.disableBlockWarnings(); db.demo.updateOne({_id:21},{$set:{n:1}}); const e=cs.next(); print(\"before:\", JSON.stringify(e.fullDocumentBeforeChange), \"after:\", JSON.stringify(e.fullDocument)); cs.close()'",
+            "mongosh --quiet --eval 'printjson(db.getSiblingDB(\"config\").system.preimages.countDocuments())'"
+          ]
+        },
+        {
+          "title": "Step 8 • Clean up",
+          "tag": "cleanup",
+          "explanation": "Remove the scratch collection and the output file. Dropping a collection is itself an oplog entry (<code>op: \"c\"</code>, <code>o.drop</code>).",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.runCommand({collMod:\"demo\", changeStreamPreAndPostImages:{enabled:false}}); db.demo.drop(); const d=db.getSiblingDB(\"local\").oplog.rs.find({op:\"c\",\"o.drop\":\"demo\"}).sort({$natural:-1}).limit(1).toArray()[0]; print(JSON.stringify(d.o))'",
+            "rm -f /tmp/cs.out; ls /tmp"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a13",
+      "tabTitle": "13: mongodump & mongorestore",
+      "title": "Lab 13: Logical backup with mongodump and mongorestore",
+      "description": "<code>mongodump</code> reads the data through the server and writes <strong>BSON files</strong> (<code>*.bson</code>) plus <strong>metadata files</strong> (<code>*.metadata.json</code>: collection options and index definitions); <code>mongorestore</code> loads them back and rebuilds the indexes. This is a <em>logical</em> backup: portable between versions and platforms, but slower than a file copy and without a point-in-time guarantee for a busy system (lab 14 adds the oplog).",
+      "details": "<strong>Choices:</strong><ul><li><strong>Directory</strong> dump (one folder per database) vs. a single <strong>archive</strong> file (<code>--archive</code>), optionally <code>--gzip</code> compressed; an archive can be streamed through a pipe.</li><li><code>--db</code>, <code>--collection</code>, <code>--query</code>, <code>--excludeCollection</code> select data. <code>mongorestore --nsInclude</code>, <code>--nsExclude</code>, <code>--nsFrom</code> / <code>--nsTo</code> select and rename at restore time.</li><li><code>--drop</code> drops each collection before restoring it; without it, restoring over existing documents fails with duplicate-key errors.</li><li>Roles needed: <code>backup</code> and <code>restore</code> (lab 5). Users and roles are dumped with <code>--db admin</code> (not by default).</li><li>Logical backups are fine for small and medium data sets and for migration; for large data sets use file system snapshots (lab 18) or a managed backup.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • Dump the sample database",
+          "tag": "mongodump",
+          "explanation": "A directory dump of <code>shop</code> into <code>/backup/shop1</code>. The progress goes to standard error. The result is one <code>.bson</code> (data) and one <code>.metadata.json</code> (options and indexes) per collection.",
+          "commands": [
+            "rm -rf /backup/*; mongodump --db shop --out /backup/shop1 2>&1 | tail -6",
+            "ls -l /backup/shop1/shop",
+            "du -sh /backup/shop1"
+          ]
+        },
+        {
+          "title": "Step 2 • Look into the files",
+          "tag": "bsondump",
+          "explanation": "The metadata is plain JSON. The <code>.bson</code> files are a concatenation of BSON documents; <code>bsondump</code> converts them to JSON lines. The index definitions in <code>orders.metadata.json</code> are what <code>mongorestore</code> uses to rebuild the indexes.",
+          "commands": [
+            "jq -c '{options, indexes:[.indexes[].name]}' /backup/shop1/shop/orders.metadata.json",
+            "bsondump --quiet /backup/shop1/shop/customers.bson | head -2",
+            "bsondump --type=debug /backup/shop1/shop/customers.bson 2>/dev/null | head -8"
+          ]
+        },
+        {
+          "title": "Step 3 • A compressed single-file archive",
+          "tag": "--archive --gzip",
+          "explanation": "<code>--archive</code> writes everything into one file; <code>--gzip</code> compresses it. Compare the size with the directory dump. An archive can also be written to standard output and piped to another host.",
+          "commands": [
+            "mongodump --db shop --archive=/backup/shop1.archive --gzip 2>&1 | tail -2",
+            "ls -l /backup/shop1.archive",
+            "du -sh /backup/shop1 /backup/shop1.archive"
+          ]
+        },
+        {
+          "title": "Step 4 • Dump a part: one collection and a query",
+          "tag": "--query",
+          "explanation": "<code>--collection</code> with <code>--query</code> dumps only the documents that match (the query is Extended JSON, hence <code>$date</code> and <code>$oid</code> forms for such types). Here: the orders of customer 5 (20 documents).",
+          "commands": [
+            "mongodump --db shop --collection orders --query '{\"customerId\":5}' --out /backup/part 2>&1 | tail -2",
+            "bsondump --quiet /backup/part/shop/orders.bson | jq -c '{_id, customerId, status, total}'"
+          ]
+        },
+        {
+          "title": "Step 5 • Restore into a different database",
+          "tag": "--nsFrom --nsTo",
+          "explanation": "<code>--nsFrom</code> / <code>--nsTo</code> rename namespaces while restoring, so a backup can be inspected without touching the original: <code>shop.*</code> becomes <code>shop_copy.*</code>. <code>--dryRun</code> shows what would happen first. The indexes are rebuilt at the end of each collection.",
+          "commands": [
+            "mongorestore --dryRun --nsInclude='shop.*' --nsFrom='shop.*' --nsTo='shop_copy.*' /backup/shop1 2>&1 | grep -E 'restored|dry run'",
+            "mongorestore --nsInclude='shop.*' --nsFrom='shop.*' --nsTo='shop_copy.*' /backup/shop1 2>&1 | grep -E 'restoring|finished restoring|restored'",
+            "mongosh --quiet shop_copy --eval 'print(db.getCollectionNames().map(c=>c+\":\"+db[c].countDocuments()).join(\" \")); print(db.orders.getIndexes().map(i=>i.name))'"
+          ]
+        },
+        {
+          "title": "Step 6 • Restore over existing data (the second command reports failures on purpose)",
+          "tag": "--drop",
+          "explanation": "<code>shop.customers</code> is damaged on purpose (every customer gets a wrong country), then restored from the dump. Without <code>--drop</code> the documents already exist, so every one of them fails with a duplicate-key error (<em>0 restored, 1000 failed</em>) and the wrong data stays; with <code>--drop</code> the collection is replaced.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.customers.updateMany({},{$set:{country:\"XX\"}}).modifiedCount); printjson(db.customers.distinct(\"country\"))'",
+            "mongorestore --nsInclude='shop.customers' /backup/shop1 2>&1 | grep -E 'E11000|restored' | tail -2 | cut -c1-200",
+            "mongorestore --drop --nsInclude='shop.customers' /backup/shop1 2>&1 | grep -E 'restored'",
+            "mongosh --quiet shop --eval 'printjson(db.customers.distinct(\"country\"))'"
+          ]
+        },
+        {
+          "title": "Step 7 • Restore from the archive through a pipe",
+          "tag": "stdin",
+          "explanation": "A gzip archive is read from standard input: <code>--archive</code> without a file name means stdin. This is how a dump is streamed from one server to another without a temporary file: <code>mongodump --archive | mongorestore --archive --host other</code>. Here the data goes back into a scratch database.",
+          "commands": [
+            "mongodump --db shop --collection customers --archive --gzip 2>/dev/null | mongorestore --archive --gzip --nsFrom='shop.customers' --nsTo='shop_pipe.customers' 2>&1 | grep restored",
+            "mongosh --quiet shop_pipe --eval 'print(db.customers.countDocuments(), \"customers in shop_pipe\")'"
+          ]
+        },
+        {
+          "title": "Step 8 • Verify and clean up",
+          "tag": "verify",
+          "explanation": "A dump is only a backup after a restore has been tested. Compare counts and a checksum of the restored copy with the original; <code>dbHash</code> computes an MD5 of each collection (the original may differ after the damage and restore, so the check uses the document count and the sum of the totals). Then remove the scratch databases and the dump.",
+          "commands": [
+            "mongosh --quiet --eval 'const a=db.getSiblingDB(\"shop\"), b=db.getSiblingDB(\"shop_copy\"); [\"customers\",\"orders\"].forEach(c=>print(c, a[c].countDocuments(), b[c].countDocuments())); print(\"sum totals:\", a.orders.aggregate([{$group:{_id:null,t:{$sum:\"$total\"}}}]).toArray()[0].t, b.orders.aggregate([{$group:{_id:null,t:{$sum:\"$total\"}}}]).toArray()[0].t)'",
+            "mongosh --quiet --eval 'db.getSiblingDB(\"shop_copy\").dropDatabase(); db.getSiblingDB(\"shop_pipe\").dropDatabase(); print(db.adminCommand({listDatabases:1}).databases.map(d=>d.name))'",
+            "rm -rf /backup/*; ls /backup | wc -l"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a14",
+      "tabTitle": "14: Point-in-Time Recovery",
+      "title": "Lab 14: Point-in-time recovery from a dump and the oplog",
+      "description": "A dump restores the data <em>as of the dump</em>. To recover to <em>any moment after it</em> - for example <strong>just before somebody dropped a collection</strong> - the oplog entries written after the dump are replayed on top of the restored data, up to a chosen timestamp (<code>--oplogLimit</code>). The lab does exactly that: base dump, new writes, a \"mistake\" (<code>drop</code>), then recovery into a <strong>second instance on port 27018</strong> (data in <code>/tmp/a14</code>). The shell function <code>r</code> connects to it. The instance is removed at the end.",
+      "details": "<strong>Why this works:</strong><ul><li>Oplog entries are <strong>idempotent</strong> (lab 12), so replaying an overlapping window is safe: it does not matter if the oplog window starts slightly before the dump.</li><li>The restore chain is: <code>mongorestore</code> the base dump and, in the same command, <code>--oplogReplay --oplogFile=&lt;saved oplog&gt; --oplogLimit=&lt;ts&gt;</code>. <code>oplogLimit</code> is exclusive: entries with a timestamp <em>before</em> it are applied.</li><li>The oplog must still contain every entry since the base dump - the <strong>oplog window</strong> (lab 12) is the limit of how old a base dump can be. For production, archive the oplog continuously (or use a managed backup / <code>mongodump --oplog</code> snapshots).</li><li><code>mongodump --oplog</code> takes a dump that is consistent as of the <em>end</em> of the dump (it saves the oplog entries written during the dump in <code>oplog.bson</code>); only valid for a whole instance, not for <code>--db</code>.</li><li>Alternative approaches: <strong>file system snapshots</strong> with the journal on the same volume (lab 18), <strong>delayed secondary</strong> (replica set lab), or Atlas / Ops Manager continuous backup.</li></ul>",
+      "env": "r() { mongosh --quiet --port 27018 \"$@\"; }",
+      "steps": [
+        {
+          "title": "Step 1 • Note where the oplog is now",
+          "tag": "oplog position",
+          "explanation": "The newest oplog entry is the starting point of the later replay. <code>ts</code> is a BSON timestamp: seconds since the epoch plus an ordinal. It is written to a file so that later commands can use it.",
+          "commands": [
+            "mongosh --quiet --eval 'const t=db.getSiblingDB(\"local\").oplog.rs.find().sort({$natural:-1}).limit(1).toArray()[0].ts; print(t.t+\":\"+t.i)'",
+            "mongosh --quiet --eval 'const t=db.getSiblingDB(\"local\").oplog.rs.find().sort({$natural:-1}).limit(1).toArray()[0].ts; print(t.t+\":\"+t.i)' > /tmp/ts_base",
+            "cat /tmp/ts_base"
+          ]
+        },
+        {
+          "title": "Step 2 • The base dump (all databases)",
+          "tag": "mongodump",
+          "explanation": "A directory dump of the <em>whole instance</em> (<code>--oplogReplay</code> needs the instance form of the dump, not <code>--db</code>). Writes that happen <em>while</em> the dump runs make it slightly inconsistent; step 5 saves the oplog from the position of step 1, which covers them, and replaying an overlapping window is harmless because oplog entries are idempotent. (<code>mongodump --oplog</code> is the other way to get a consistent dump; it cannot be combined with a separate <code>--oplogFile</code>.)",
+          "commands": [
+            "rm -rf /backup/pitr && mongodump --out /backup/pitr 2>&1 | tail -3",
+            "ls /backup/pitr /backup/pitr/shop | head -20"
+          ]
+        },
+        {
+          "title": "Step 3 • Work continues after the dump",
+          "tag": "post-dump writes",
+          "explanation": "Three changes made <strong>after</strong> the dump: a new customer, a price-like update, and 200 new orders. A plain restore of the dump would lose all of them. The new customer 2001 is the marker for the recovery test.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.customers.insertOne({_id:2001, name:\"Customer 2001\", email:\"c2001@example.com\", country:\"CZ\", tier:\"pro\", created:new Date()}); db.customers.updateOne({_id:1},{$set:{tier:\"enterprise\"}}); const b=[]; for(let i=1;i<=200;i++){b.push({_id:30000+i, customerId:2001, status:\"new\", items:[], total:i, created:new Date()})} db.orders.insertMany(b); print(db.customers.countDocuments(), db.orders.countDocuments())'"
+          ]
+        },
+        {
+          "title": "Step 4 • The mistake",
+          "tag": "drop",
+          "explanation": "<strong>Somebody drops <code>shop.customers</code>.</strong> The next command records the oplog position of this drop. A restore of the base dump would bring the collection back, but without customer 2001 and without the tier change.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.customers.drop())'",
+            "mongosh --quiet --eval 'const d=db.getSiblingDB(\"local\").oplog.rs.find({op:\"c\",\"o.drop\":\"customers\"}).sort({$natural:-1}).limit(1).toArray()[0]; print(d.ts.t+\":\"+d.ts.i)' > /tmp/ts_drop",
+            "cat /tmp/ts_base /tmp/ts_drop",
+            "mongosh --quiet shop --eval 'print(db.getCollectionNames())'"
+          ]
+        },
+        {
+          "title": "Step 5 • Save the oplog since the base dump",
+          "tag": "oplog dump",
+          "explanation": "The oplog is dumped like any collection with a <code>--query</code> on <code>ts</code> (Extended JSON <code>$timestamp</code>). Everything after the base position is saved, <em>including</em> the drop - the limit in the restore stops before it. The listing counts the saved entries by type: the insert (<code>i</code>) and the update (<code>u</code>) of the customers, the commands (<code>c</code>) such as the <code>drop</code>, and the <strong>200 new orders</strong>, which MongoDB records as one <code>applyOps</code> command (<code>c admin.$cmd</code>) because they were inserted in one batch.",
+          "commands": [
+            "T=$(cut -d: -f1 /tmp/ts_base); mongodump --db local --collection oplog.rs --query \"{\\\"ts\\\":{\\\"\\$gt\\\":{\\\"\\$timestamp\\\":{\\\"t\\\":$T,\\\"i\\\":0}}}}\" --out /backup/pitr-oplog 2>&1 | tail -1",
+            "ls -l /backup/pitr-oplog/local/",
+            "bsondump --quiet /backup/pitr-oplog/local/oplog.rs.bson | jq -r '[.op, .ns] | join(\" \")' | sort | uniq -c | sort -rn | head -6"
+          ]
+        },
+        {
+          "title": "Step 6 • Start an empty second instance",
+          "tag": "mongod :27018",
+          "explanation": "The recovery target is a new instance, as for a real restore, so the damaged server is untouched. It runs <strong>without</strong> <code>--replSet</code>: <code>mongorestore --oplogReplay</code> applies the entries itself.",
+          "commands": [
+            "rm -rf /tmp/a14 && mkdir -p /tmp/a14 && mongod --dbpath /tmp/a14 --port 27018 --bind_ip 127.0.0.1 --fork --logpath /tmp/a14.log | tail -2",
+            "r --eval 'db.adminCommand({listDatabases:1}).databases.map(d=>d.name)'"
+          ]
+        },
+        {
+          "title": "Step 7 • Restore the base dump, then replay up to the mistake",
+          "tag": "--oplogReplay --oplogLimit",
+          "explanation": "The base dump is restored first, then the oplog is replayed. <code>--oplogReplay</code> cannot be combined with <code>--nsInclude</code>, so the whole instance dump is restored (<code>--oplogFile</code> names the oplog saved in step 5). <code>--oplogLimit</code> is the timestamp of the drop: all entries <em>before</em> it are applied, the drop itself is not. The log shows how many oplog entries were applied.",
+          "commands": [
+            "mongorestore --port 27018 --oplogReplay --oplogFile=/backup/pitr-oplog/local/oplog.rs.bson --oplogLimit=$(cat /tmp/ts_drop) /backup/pitr 2>&1 | grep -E 'oplog|restored|replay|Failed'"
+          ]
+        },
+        {
+          "title": "Step 8 • Check the recovered data",
+          "tag": "verify",
+          "explanation": "<code>shop.customers</code> exists again on the new instance <strong>with customer 2001 and the tier change</strong> - the state of the moment before the drop. The 200 new orders are there too. After the check the instance and the files are removed; the original server is left as it is (it still has no <code>customers</code>; recover it from the dump of this instance if needed: <code>mongodump --port 27018 --db shop --collection customers</code>).",
+          "commands": [
+            "r shop --eval 'print(\"customers:\", db.customers.countDocuments(), \" orders:\", db.orders.countDocuments(), \" customer 2001:\", db.customers.findOne({_id:2001}).name, \" customer 1 tier:\", db.customers.findOne({_id:1}).tier)'",
+            "mongosh --quiet shop --eval 'print(\"original server collections:\", db.getCollectionNames())'",
+            "mongodump --port 27018 --db shop --collection customers --archive=/backup/customers-recovered.archive 2>&1 | tail -1 && mongorestore --archive=/backup/customers-recovered.archive --nsInclude='shop.customers' 2>&1 | grep restored",
+            "r --eval 'db.getSiblingDB(\"admin\").shutdownServer()' >/dev/null 2>&1; sleep 2; rm -rf /tmp/a14 /tmp/a14.log /tmp/ts_base /tmp/ts_drop /backup/pitr /backup/pitr-oplog /backup/customers-recovered.archive; mongosh --quiet shop --eval 'print(db.customers.countDocuments(), \"customers back on the original server\")'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a15",
+      "tabTitle": "15: Replica Set",
+      "title": "Lab 15: Replica set - adding members, replication, elections, failover and write concern",
+      "description": "A <strong>replica set</strong> is a group of <code>mongod</code> processes with the same data: one <strong>primary</strong> takes the writes, <strong>secondaries</strong> copy them from the oplog. If the primary fails, the members <strong>elect</strong> a new one. The container's server is already a replica set of one member (<code>rs0</code>); this lab adds two more members on ports <strong>27018</strong> and <strong>27019</strong> (data in <code>/tmp/r1</code>, <code>/tmp/r2</code>), then tests replication, failover and write concern. The shell functions <code>r1</code> and <code>r2</code> connect to the new members, <code>rp</code> connects to whichever member is the <em>primary</em> (replica-set connection string). <strong>Everything is removed again at the end</strong>.",
+      "details": "<strong>Replica set mechanics:</strong><ul><li><strong>Initial sync</strong>: a new member copies all data from another member, then tails the oplog. <strong>Replication</strong>: secondaries pull oplog entries (chained replication is allowed) and apply them in batches.</li><li><strong>Election</strong>: a majority of <em>voting</em> members must agree (Raft-like protocol, <code>term</code> in the oplog). A set of 3 tolerates 1 failure; 2 members tolerate none (no majority if one is down). An arbiter votes but holds no data.</li><li><strong>Priority</strong> (0 = never primary), <strong>hidden</strong>, <strong>delayed</strong> (<code>secondaryDelaySecs</code>, protection against human errors) and <strong>tags</strong> are member options set with <code>rs.reconfig()</code>.</li><li><strong>Write concern</strong> <code>w: 1 | N | \"majority\"</code> (+ <code>j</code>, <code>wtimeout</code>) decides how many members must have a write before the client gets an answer; <strong>read concern</strong> <code>majority</code> returns only data that cannot be rolled back; <strong>read preference</strong> routes reads (<code>primary</code>, <code>secondary</code>, <code>nearest</code>).</li><li>A write that only reached the old primary is <strong>rolled back</strong> when it rejoins after a failover - another reason to use <code>w: \"majority\"</code>.</li></ul>",
+      "env": "r1() { mongosh --quiet --port 27018 \"$@\"; }; r2() { mongosh --quiet --port 27019 \"$@\"; }; rp() { mongosh --quiet \"mongodb://$(hostname):27017,$(hostname):27018,$(hostname):27019/?replicaSet=rs0\" \"$@\"; }",
+      "steps": [
+        {
+          "title": "Step 1 • The set as it is",
+          "tag": "rs.status()",
+          "explanation": "One member. <code>rs.conf()</code> is the configuration (members, <code>version</code>, settings), <code>rs.status()</code> the live state (<code>stateStr</code>, <code>optime</code>, health). The member name is the container's hostname - the other members must be able to resolve it.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(rs.conf().members.map(m=>({_id:m._id,host:m.host,priority:m.priority,votes:m.votes})))'",
+            "mongosh --quiet --eval 'printjson(rs.status().members.map(m=>({name:m.name,state:m.stateStr,health:m.health})))'",
+            "mongosh --quiet --eval 'printjson(rs.conf().settings)'"
+          ]
+        },
+        {
+          "title": "Step 2 • Start two more members",
+          "tag": "mongod --replSet",
+          "explanation": "Two new empty <code>mongod</code> processes with the same <code>--replSet rs0</code>. Nothing happens to the set yet: the new processes only wait for a configuration (they report <code>STARTUP</code> / <code>REMOVED</code>).",
+          "commands": [
+            "rm -rf /tmp/r1 /tmp/r2 && mkdir -p /tmp/r1 /tmp/r2",
+            "mongod --replSet rs0 --dbpath /tmp/r1 --port 27018 --bind_ip_all --oplogSize 128 --fork --logpath /tmp/r1.log | tail -1",
+            "mongod --replSet rs0 --dbpath /tmp/r2 --port 27019 --bind_ip_all --oplogSize 128 --fork --logpath /tmp/r2.log | tail -1",
+            "r1 --eval 'db.hello().isWritablePrimary + \" \" + (db.hello().setName||\"no set\")'"
+          ]
+        },
+        {
+          "title": "Step 3 • Add them to the set",
+          "tag": "rs.add()",
+          "explanation": "<code>rs.add()</code> runs on the primary and increases the configuration <code>version</code>. The new members first do an <em>initial sync</em> (<code>STARTUP2</code>) and become <code>SECONDARY</code>. Wait a few seconds for the sync of the sample data to finish.",
+          "commands": [
+            "mongosh --quiet --eval 'const h=db.hello().me.split(\":\")[0]; printjson(rs.add(h+\":27018\").ok); printjson(rs.add(h+\":27019\").ok)'",
+            "sleep 15; mongosh --quiet --eval 'printjson(rs.status().members.map(m=>({name:m.name,state:m.stateStr,health:m.health})))'",
+            "mongosh --quiet --eval 'printjson(rs.conf().version)'"
+          ]
+        },
+        {
+          "title": "Step 4 • The data is on every member",
+          "tag": "replication",
+          "explanation": "A direct connection to a secondary needs a read preference (<code>secondary</code>) - otherwise reads are refused with <em>NotPrimaryNoSecondaryOk</em>. All three members show the same counts. <code>rs.printSecondaryReplicationInfo()</code> shows how far behind each secondary is.",
+          "commands": [
+            "mongosh --quiet shop --eval 'print(\"primary:  \", db.customers.countDocuments(), db.orders.countDocuments())'",
+            "r1 shop --eval 'db.getMongo().setReadPref(\"secondary\"); print(\"member 27018:\", db.customers.countDocuments(), db.orders.countDocuments())'",
+            "r2 shop --eval 'db.getMongo().setReadPref(\"secondary\"); print(\"member 27019:\", db.customers.countDocuments(), db.orders.countDocuments())'",
+            "mongosh --quiet --eval 'rs.printSecondaryReplicationInfo()'"
+          ]
+        },
+        {
+          "title": "Step 5 • A write replicates within milliseconds",
+          "tag": "oplog tailing",
+          "explanation": "Insert on the primary, read from a secondary immediately. Replication is asynchronous, so a read from a secondary may be a few milliseconds late - the loop retries until the document appears and prints how many tries it needed.",
+          "commands": [
+            "mongosh --quiet shop --eval 'db.repltest.drop(); const r=db.repltest.insertOne({_id:1, t:new Date()}); print(\"inserted\", r.acknowledged)'",
+            "r1 shop --eval 'db.getMongo().setReadPref(\"secondary\"); let n=0; while(!db.repltest.findOne({_id:1}) && n<50){sleep(20); n++} print(\"visible on the secondary after\", n, \"retries\")'",
+            "r1 --eval 'printjson(db.getSiblingDB(\"local\").oplog.rs.find({ns:\"shop.repltest\"},{_id:0,op:1,ns:1,o:1}).toArray())'"
+          ]
+        },
+        {
+          "title": "Step 6 • Write concern",
+          "tag": "w:3 / majority",
+          "explanation": "<code>w: 3</code> waits until all three members have the write; <code>majority</code> until two have it. <code>j: true</code> also waits for the journal. The result shows no <code>writeConcernError</code>. <code>getLastError</code>-style details are in <code>writeConcern</code> of the answer.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.runCommand({insert:\"repltest\", documents:[{_id:2}], writeConcern:{w:3, j:true, wtimeout:5000}}).ok)'",
+            "mongosh --quiet shop --eval 'printjson(db.runCommand({insert:\"repltest\", documents:[{_id:3}], writeConcern:{w:\"majority\", wtimeout:5000}}))'"
+          ]
+        },
+        {
+          "title": "Step 7 • One secondary goes down",
+          "tag": "shutdownServer",
+          "explanation": "Member 27019 is stopped. With 2 of 3 members left, the set still has a majority: the primary stays primary, <code>w: majority</code> works, but <code>w: 3</code> cannot be satisfied and times out after <code>wtimeout</code> with a <code>MongoWriteConcernError</code> (this step fails on purpose; the write itself <em>is</em> applied on the primary and on the remaining secondary - a timeout is not a rollback). The last command shows the same operation succeeding with <code>w: 2</code>.",
+          "commands": [
+            "r2 --eval 'db.getSiblingDB(\"admin\").shutdownServer()'; sleep 3; echo stopped",
+            "mongosh --quiet --eval 'printjson(rs.status().members.map(m=>({name:m.name,state:m.stateStr,health:m.health})))'",
+            "mongosh --quiet shop --eval 'try { db.runCommand({insert:\"repltest\", documents:[{_id:4}], writeConcern:{w:3, wtimeout:2000}}) } catch(e) { print(e.name + \": \" + e.message) } print(\"document 4 exists on the primary:\", db.repltest.countDocuments({_id:4}) == 1)'",
+            "mongosh --quiet shop --eval 'printjson(db.runCommand({insert:\"repltest\", documents:[{_id:5}], writeConcern:{w:2, wtimeout:2000}}).ok)'"
+          ]
+        },
+        {
+          "title": "Step 8 • Failover with rs.stepDown",
+          "tag": "rs.stepDown",
+          "explanation": "Member 27019 is started again first so that three members vote and sync. <code>rs.stepDown(30)</code> makes the primary give up the role for 30 seconds; the other members <strong>elect</strong> a new primary and the <code>term</code> (election counter) goes up by one. The former primary does <em>not</em> take over again when the 30 seconds are over: all members have the same priority, so the new primary stays primary until it fails or is told to step down.",
+          "commands": [
+            "mongod --replSet rs0 --dbpath /tmp/r2 --port 27019 --bind_ip_all --oplogSize 128 --fork --logpath /tmp/r2.log | tail -1; sleep 10",
+            "mongosh --quiet --eval 'print(\"term before:\", rs.status().term); rs.stepDown(30, 20); print(\"step down requested\")'",
+            "sleep 10; rp --eval 'const s=rs.status(); print(\"term after:\", s.term); printjson(s.members.map(m=>({name:m.name,state:m.stateStr})))'"
+          ]
+        },
+        {
+          "title": "Step 9 • Priority decides who is primary",
+          "tag": "priority",
+          "explanation": "A member with a higher <code>priority</code> is preferred: as soon as it is caught up, the set holds an election and it takes over (<em>priority takeover</em>). <code>rp</code> (the primary of the moment) raises the priority of member 27017 to 10; after about 20 seconds 27017 is primary again. Priority 0 would mean \"never primary\" (typical for a delayed or analytics member).",
+          "commands": [
+            "rp --eval 'const c=rs.conf(); c.members[0].priority=10; printjson({reconfig:rs.reconfig(c).ok, priorities:c.members.map(m=>m.host+\" = \"+m.priority)})'",
+            "sleep 25; mongosh --quiet --eval 'print(\"27017 is primary:\", db.hello().isWritablePrimary, \" term =\", rs.status().term)'"
+          ]
+        },
+        {
+          "title": "Step 10 • Remove the members and clean up",
+          "tag": "rs.remove",
+          "explanation": "<code>rs.remove()</code> on the primary shrinks the set back to one member, the priority is set back to 1, the two extra processes are stopped and their data is deleted. A single member can elect itself, as at the start of the labs.",
+          "commands": [
+            "mongosh --quiet --eval 'const h=db.hello().me.split(\":\")[0]; printjson(rs.remove(h+\":27018\").ok); printjson(rs.remove(h+\":27019\").ok); const c=rs.conf(); c.members[0].priority=1; printjson(rs.reconfig(c).ok)'",
+            "r1 --eval 'db.getSiblingDB(\"admin\").shutdownServer()' >/dev/null 2>&1; r2 --eval 'db.getSiblingDB(\"admin\").shutdownServer()' >/dev/null 2>&1; sleep 3; rm -rf /tmp/r1 /tmp/r2 /tmp/r1.log* /tmp/r2.log*; ls /tmp | grep -c '^r[12]' || true",
+            "mongosh --quiet --eval 'printjson(rs.status().members.map(m=>({name:m.name,state:m.stateStr}))); printjson(rs.conf().members.map(m=>m.priority))'",
+            "mongosh --quiet shop --eval 'db.repltest.drop(); print(\"repltest dropped\")'"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a16",
+      "tabTitle": "16: TLS",
+      "title": "Lab 16: Transport encryption with TLS and client certificates",
+      "description": "MongoDB encrypts the wire with <strong>TLS</strong> (<code>--tlsMode</code>, <code>--tlsCertificateKeyFile</code>, <code>--tlsCAFile</code>). The lab builds a small certificate authority with <code>openssl</code>, starts a <strong>second instance on port 27018 that requires TLS</strong> (data in <code>/tmp/a16</code>), shows what a plain and a wrongly configured client see, then requires <strong>client certificates</strong> and authenticates with one (x.509). The shell function <code>m3</code> connects with the CA file. The instance and the files are removed at the end.",
+      "details": "<strong>TLS modes and settings:</strong><ul><li><code>--tlsMode</code>: <code>disabled</code>, <code>allowTLS</code>, <code>preferTLS</code> (default for intra-cluster traffic in mixed mode), <code>requireTLS</code>. Use <code>requireTLS</code> for production.</li><li>The server needs a <strong>PEM file with its private key and certificate</strong> (<code>--tlsCertificateKeyFile</code>); the certificate must contain the host names clients use as <em>subjectAltName</em>. Clients validate it against the CA (<code>--tlsCAFile</code>) - never use <code>--tlsAllowInvalidCertificates</code> outside tests.</li><li>With <code>--tlsCAFile</code> on the server and <em>without</em> <code>--tlsAllowConnectionsWithoutCertificates</code>, every client must present a certificate signed by that CA. The certificate subject can be used as a user name (<strong>MONGODB-X509</strong>) in the <code>$external</code> database.</li><li>MongoDB supports TLS 1.2 and 1.3; older protocols are disabled by default (<code>--tlsDisabledProtocols</code>). FIPS mode, certificate rotation (<code>rotateCertificates</code>) and CRLs are Enterprise features or need extra configuration.</li></ul>",
+      "env": "m3() { mongosh --quiet --port 27018 --tls --tlsCAFile /tmp/a16/ca.pem \"$@\"; }",
+      "steps": [
+        {
+          "title": "Step 1 • What does the main server say about TLS?",
+          "tag": "no TLS",
+          "explanation": "The container's main <code>mongod</code> has TLS disabled (the stock image default). <code>serverStatus().security</code> shows the TLS state (empty here); the OpenSSL version is compiled in. <code>tlsMode</code> is not in the command line at all.",
+          "commands": [
+            "mongosh --quiet --eval 'const b=db.adminCommand({buildInfo:1}); print(\"OpenSSL:\", b.openssl.running); printjson({SSLServerSubjectName:db.serverStatus().security.SSLServerSubjectName||null, SSLServerHasCertificateAuthority:db.serverStatus().security.SSLServerHasCertificateAuthority||false})'",
+            "mongosh --quiet --eval 'printjson(db.adminCommand({getCmdLineOpts:1}).parsed.net)'"
+          ]
+        },
+        {
+          "title": "Step 2 • Build a certificate authority",
+          "tag": "openssl",
+          "explanation": "A CA key and a self-signed CA certificate (valid one year). In a real installation this is the company PKI; the lab keeps it in <code>/tmp/a16</code>.",
+          "commands": [
+            "rm -rf /tmp/a16 && mkdir -p /tmp/a16/db && cd /tmp/a16 && openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 365 -subj '/O=MongoDB Lab/CN=Lab CA' 2>/dev/null; ls /tmp/a16",
+            "openssl x509 -in /tmp/a16/ca.pem -noout -subject -issuer -dates"
+          ]
+        },
+        {
+          "title": "Step 3 • A server certificate with the host names",
+          "tag": "subjectAltName",
+          "explanation": "The server certificate is signed by the CA and lists <code>localhost</code> and the container's host name in <code>subjectAltName</code>. <code>mongod</code> wants key and certificate in <strong>one PEM file</strong>.",
+          "commands": [
+            "cd /tmp/a16 && openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj \"/O=MongoDB Lab/CN=$(hostname)\" 2>/dev/null && printf \"subjectAltName=DNS:localhost,DNS:$(hostname),IP:127.0.0.1\\n\" > san.ext && openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out server.crt -days 365 -extfile san.ext 2>/dev/null && cat server.key server.crt > server.pem && ls",
+            "openssl x509 -in /tmp/a16/server.crt -noout -subject -ext subjectAltName",
+            "openssl verify -CAfile /tmp/a16/ca.pem /tmp/a16/server.crt"
+          ]
+        },
+        {
+          "title": "Step 4 • Start a second instance that requires TLS",
+          "tag": "--tlsMode requireTLS",
+          "explanation": "<code>--tlsMode requireTLS</code> refuses plain connections; <code>--tlsCAFile</code> is the CA that signed the <em>client</em> certificates; <code>--tlsAllowConnectionsWithoutCertificates</code> says that clients need not present one (changed in step 8). The log shows the TLS version and the certificate subject.",
+          "commands": [
+            "cd /tmp/a16 && mongod --dbpath /tmp/a16/db --port 27018 --bind_ip 127.0.0.1 --tlsMode requireTLS --tlsCertificateKeyFile /tmp/a16/server.pem --tlsCAFile /tmp/a16/ca.pem --tlsAllowConnectionsWithoutCertificates --fork --logpath /tmp/a16/mongod.log | tail -2",
+            "jq -c 'select(.msg|test(\"TLS|SSL|certificate\";\"i\")) | {c, msg:.msg[0:90]}' /tmp/a16/mongod.log | head -4"
+          ]
+        },
+        {
+          "title": "Step 5 • A plain client is refused (on purpose)",
+          "tag": "no TLS client",
+          "explanation": "A client without <code>--tls</code> speaks plain text; the server sees garbage instead of a TLS hello and closes the connection. The client reports a network error after a timeout - a typical symptom of a TLS/non-TLS mismatch. The wait is short because the connection string sets <code>serverSelectionTimeoutMS=3000</code> (<code>mongosh</code> has no command-line option for it).",
+          "commands": [
+            "mongosh --quiet 'mongodb://127.0.0.1:27018/?serverSelectionTimeoutMS=3000' --eval 'db.hello().ok' 2>&1 | cut -c1-200"
+          ]
+        },
+        {
+          "title": "Step 6 • TLS with the CA - and with a wrong CA",
+          "tag": "--tlsCAFile",
+          "explanation": "With <code>--tls --tlsCAFile ca.pem</code> the client validates the server certificate and the connection works (<code>m3</code> is the shortcut). Another CA fails with <em>unable to get local issuer certificate</em> (on purpose). A host name that is not in the certificate fails the same way; <code>openssl s_client</code> shows what the server presents.",
+          "commands": [
+            "m3 --eval 'print(\"connected over TLS, ok =\", db.hello().ok)'",
+            "openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/a16/other.key -out /tmp/a16/other.pem -days 1 -subj '/CN=Other CA' 2>/dev/null; mongosh --quiet 'mongodb://127.0.0.1:27018/?serverSelectionTimeoutMS=3000' --tls --tlsCAFile /tmp/a16/other.pem --eval 'db.hello().ok' 2>&1 | cut -c1-220",
+            "echo | openssl s_client -connect 127.0.0.1:27018 -CAfile /tmp/a16/ca.pem 2>/dev/null | grep -E 'Protocol|Cipher is|Verify return|subject=|issuer='"
+          ]
+        },
+        {
+          "title": "Step 7 • TLS statistics of the server",
+          "tag": "serverStatus.transportSecurity",
+          "explanation": "<code>transportSecurity</code> counts the connections by TLS version since the start; <code>connections</code> shows how many are open. The client certificate state and the cipher are in <code>$external</code> sessions once x.509 is used (next steps).",
+          "commands": [
+            "m3 --eval 'printjson(db.serverStatus().transportSecurity)'",
+            "m3 --eval 'printjson(db.adminCommand({getParameter:1, sslMode:1}).sslMode); printjson(db.adminCommand({getCmdLineOpts:1}).parsed.net.tls)'"
+          ]
+        },
+        {
+          "title": "Step 8 • Require client certificates and authenticate with one (two commands fail on purpose)",
+          "tag": "MONGODB-X509",
+          "explanation": "A client certificate is created for <code>CN=labuser</code> with a <em>different organisation</em> than the server certificate: a certificate whose <code>O</code>, <code>OU</code> and <code>DC</code> equal the server's would be taken for another <strong>cluster member</strong>, and MongoDB refuses to create such a user. A user whose name is the certificate's <strong>subject</strong> (<code>CN=labuser,O=Lab Clients</code>) is created in <code>$external</code> - first the server runs with access control <em>off</em> to create it. Then the server is restarted with <code>--auth</code>, without <code>--tlsAllowConnectionsWithoutCertificates</code> and with <code>--tlsCAFile</code>: only clients with a CA-signed certificate can connect, and <code>--authenticationMechanism MONGODB-X509</code> logs in without a password. A client <em>without</em> a certificate is dropped during the handshake (<code>connection closed</code>), and the certificate user may write to <code>test</code> but not to <code>shop</code> (<em>not authorized</em>).",
+          "commands": [
+            "cd /tmp/a16 && openssl req -newkey rsa:2048 -nodes -keyout client.key -out client.csr -subj '/O=Lab Clients/CN=labuser' 2>/dev/null && openssl x509 -req -in client.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out client.crt -days 365 2>/dev/null && cat client.key client.crt > client.pem && openssl x509 -in client.crt -noout -subject -nameopt RFC2253",
+            "m3 --eval 'db.getSiblingDB(\"$external\").runCommand({createUser:\"CN=labuser,O=Lab Clients\", roles:[{role:\"readWrite\", db:\"test\"}]})' | head -3",
+            "m3 admin --eval 'db.shutdownServer()' >/dev/null 2>&1; sleep 3; cd /tmp/a16 && mongod --dbpath /tmp/a16/db --port 27018 --bind_ip 127.0.0.1 --auth --tlsMode requireTLS --tlsCertificateKeyFile /tmp/a16/server.pem --tlsCAFile /tmp/a16/ca.pem --fork --logpath /tmp/a16/mongod.log | tail -1",
+            "mongosh --quiet 'mongodb://127.0.0.1:27018/?serverSelectionTimeoutMS=3000' --tls --tlsCAFile /tmp/a16/ca.pem --eval 'db.hello().ok' 2>&1 | cut -c1-160",
+            "mongosh --quiet --port 27018 --tls --tlsCAFile /tmp/a16/ca.pem --tlsCertificateKeyFile /tmp/a16/client.pem --authenticationDatabase '$external' --authenticationMechanism MONGODB-X509 test --eval 'printjson(db.runCommand({connectionStatus:1}).authInfo.authenticatedUsers); db.t.insertOne({a:1}).acknowledged'",
+            "mongosh --quiet --port 27018 --tls --tlsCAFile /tmp/a16/ca.pem --tlsCertificateKeyFile /tmp/a16/client.pem --authenticationDatabase '$external' --authenticationMechanism MONGODB-X509 shop --eval 'db.x.insertOne({a:1})' 2>&1 | cut -c1-120"
+          ]
+        },
+        {
+          "title": "Step 9 • Clean up",
+          "tag": "shutdown",
+          "explanation": "A clean shutdown through the <code>shutdown</code> command, then the instance directory with the keys is deleted. Never leave a private key in <code>/tmp</code> outside a lab.",
+          "commands": [
+            "mongosh --quiet --port 27018 --tls --tlsCAFile /tmp/a16/ca.pem --tlsCertificateKeyFile /tmp/a16/client.pem --authenticationDatabase '$external' --authenticationMechanism MONGODB-X509 test --eval 'db.getSiblingDB(\"admin\").shutdownServer()' >/dev/null 2>&1; sleep 2; rm -rf /tmp/a16; ls /tmp | grep -c a16 || true"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a17",
+      "tabTitle": "17: Export, Import, GridFS",
+      "title": "Lab 17: mongoexport, mongoimport and GridFS",
+      "description": "<code>mongoexport</code> / <code>mongoimport</code> move data as <strong>JSON or CSV</strong> - readable, scriptable, exchangeable with other systems - in contrast to <code>mongodump</code> (binary BSON, exact types). <strong>GridFS</strong> stores files larger than 16 MB (or any file) by splitting them into chunks of 255 KB in two collections, <code>fs.files</code> and <code>fs.chunks</code>; <code>mongofiles</code> is the command-line client.",
+      "details": "<strong>Choosing the tool:</strong><ul><li><code>mongoexport</code> writes <strong>Extended JSON</strong> (relaxed by default: <code>{\"$date\":\"...\"}</code>; <code>--jsonFormat=canonical</code> keeps all types exactly). CSV needs <code>--fields</code>; nested documents must be flattened first.</li><li><code>mongoimport</code> reads JSON lines, a JSON array (<code>--jsonArray</code>), CSV or TSV (<code>--type csv --headerline</code>); <code>--mode insert|upsert|merge|delete</code> with <code>--upsertFields</code>, and <code>--columnsHaveTypes</code> to set types from the header (<code>age.int32()</code>).</li><li><strong>Backup of data = mongodump</strong>; <strong>exchange of data = mongoexport</strong>. Types such as <code>NumberLong</code>, <code>Decimal128</code> and dates are only preserved in canonical Extended JSON.</li><li><strong>GridFS</strong>: <code>fs.files</code> holds metadata (<code>filename</code>, <code>length</code>, <code>chunkSize</code>, <code>uploadDate</code>, optional <code>metadata</code>), <code>fs.chunks</code> the data (<code>files_id</code>, <code>n</code>, <code>data</code>). It is not the right tool for files that are always read as a whole and fit in 16 MB: store those as a BinData field.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • Export a collection as JSON lines",
+          "tag": "mongoexport",
+          "explanation": "One JSON document per line. <code>--query</code> filters (Extended JSON), <code>--sort</code> and <code>--limit</code> shape the result, <code>--fields</code> projects. Note the relaxed Extended JSON: dates become <code>{\"$date\": ...}</code>.",
+          "commands": [
+            "mkdir -p /backup/exp && mongoexport --db shop --collection customers --query '{\"country\":\"CZ\"}' --sort '{\"_id\":1}' --limit 3 --out /backup/exp/cz.json 2>&1 | tail -1",
+            "cat /backup/exp/cz.json | head -2",
+            "mongoexport --db shop --collection customers --limit 1 --jsonFormat=canonical 2>/dev/null"
+          ]
+        },
+        {
+          "title": "Step 2 • Export as CSV",
+          "tag": "--type=csv",
+          "explanation": "CSV needs the list of fields (<code>--fields</code>, dotted names are allowed for sub-documents); arrays and sub-documents are not flattened. <code>--noHeaderLine</code> omits the header. Count the lines and look at the file.",
+          "commands": [
+            "mongoexport --db shop --collection customers --type=csv --fields _id,name,email,country,tier --out /backup/exp/customers.csv 2>&1 | tail -1",
+            "head -4 /backup/exp/customers.csv",
+            "wc -l /backup/exp/customers.csv"
+          ]
+        },
+        {
+          "title": "Step 3 • Import CSV into a new collection",
+          "tag": "mongoimport",
+          "explanation": "<code>--headerline</code> takes the field names from the first line. All values arrive as strings or numbers by <em>detection</em>: <code>_id</code> becomes a number. The statistics at the end show imported and failed counts. The collection is created by the import.",
+          "commands": [
+            "mongoimport --db shop --collection customers_csv --type csv --headerline --file /backup/exp/customers.csv 2>&1 | tail -1",
+            "mongosh --quiet shop --eval 'printjson(db.customers_csv.findOne()); print(db.customers_csv.countDocuments())'"
+          ]
+        },
+        {
+          "title": "Step 4 • Typed import with --columnsHaveTypes",
+          "tag": "columnsHaveTypes",
+          "explanation": "A small CSV with type annotations in the header: <code>qty.int32()</code>, <code>price.double()</code>, <code>added.date(2006-01-02)</code> (Go reference date as the format), <code>active.boolean()</code>. Without them, <code>mongoimport</code> guesses and a date stays a string. <code>--fieldFile</code> is the alternative for files without a header.",
+          "commands": [
+            "printf 'sku.string(),qty.int32(),price.double(),added.date(2006-01-02),active.boolean()\\nA1,5,9.5,2026-01-15,true\\nB2,0,19.99,2026-02-01,false\\n' > /backup/exp/stock.csv; cat /backup/exp/stock.csv",
+            "mongoimport --db shop --collection stock --type csv --columnsHaveTypes --headerline --file /backup/exp/stock.csv 2>&1 | tail -1",
+            "mongosh --quiet shop --eval 'db.stock.find({},{_id:0}).forEach(d=>print(JSON.stringify(d), \"| types:\", typeof d.qty, d.added instanceof Date, typeof d.active))'",
+            "mongosh --quiet shop --eval 'printjson(db.stock.aggregate([{$project:{_id:0,sku:1,qty:{$type:\"$qty\"},price:{$type:\"$price\"},added:{$type:\"$added\"}}}]).toArray()[0])'"
+          ]
+        },
+        {
+          "title": "Step 5 • Upsert and merge modes",
+          "tag": "--mode merge",
+          "explanation": "<code>--mode merge --upsertFields sku</code> updates the document with the same <code>sku</code> and sets only the fields that are in the file (<code>price</code>, <code>added</code> and <code>active</code> of A1 stay), and inserts the documents that do not exist (C3). <code>--mode upsert</code> would <em>replace</em> the whole document instead.",
+          "commands": [
+            "printf 'sku.string(),qty.int32()\\nA1,50\\nC3,7\\n' > /backup/exp/stock2.csv; mongoimport --db shop --collection stock --type csv --columnsHaveTypes --headerline --mode merge --upsertFields sku --file /backup/exp/stock2.csv 2>&1 | tail -1",
+            "mongosh --quiet shop --eval 'db.stock.find({},{_id:0}).sort({sku:1}).forEach(d=>print(JSON.stringify(d)))'"
+          ]
+        },
+        {
+          "title": "Step 6 • A failing import: duplicate keys (fails on purpose)",
+          "tag": "E11000",
+          "explanation": "Re-importing the customers from JSON into the existing collection fails for every document with <code>E11000 duplicate key</code> - the default mode is <em>insert</em>. The summary reports 0 imported and the number of failures. <code>--drop</code> would replace the collection; <code>--stopOnError</code> would stop at the first error.",
+          "commands": [
+            "mongoimport --db shop --collection customers --file /backup/exp/cz.json 2>&1 | tail -3 | cut -c1-200"
+          ]
+        },
+        {
+          "title": "Step 7 • GridFS: store a file",
+          "tag": "mongofiles put",
+          "explanation": "A 3 MB file with random content is stored as <code>report.bin</code> in the bucket <code>fs</code> of the database <code>shop</code>. <code>list</code> shows files, <code>search</code> filters by name. The default chunk size is 255 KiB (261 120 bytes), so the file becomes 12 chunks. <code>put NAME --local PATH</code> stores the file under <code>NAME</code>; without <code>--local</code> the name is the path as typed.",
+          "commands": [
+            "head -c 3000000 /dev/urandom > /backup/exp/report.bin; sha256sum /backup/exp/report.bin | cut -c1-16",
+            "mongofiles --db shop put report.bin --local /backup/exp/report.bin 2>&1 | tail -1",
+            "mongofiles --db shop list",
+            "mongofiles --db shop search report"
+          ]
+        },
+        {
+          "title": "Step 8 • Look inside GridFS and get the file back",
+          "tag": "fs.files / fs.chunks",
+          "explanation": "The two collections are ordinary collections: metadata in <code>fs.files</code>, binary data in <code>fs.chunks</code> with an index on <code>files_id, n</code>. <code>mongofiles get</code> reassembles the file; the checksum proves it is identical. <code>delete</code> removes the file document and its chunks.",
+          "commands": [
+            "mongosh --quiet shop --eval 'printjson(db.fs.files.find({},{_id:0,filename:1,length:1,chunkSize:1,uploadDate:1}).toArray()); print(\"chunks:\", db.fs.chunks.countDocuments()); printjson(db.fs.chunks.getIndexes().map(i=>i.name))'",
+            "mongofiles --db shop get report.bin --local /backup/exp/report.copy 2>&1 | tail -1; sha256sum /backup/exp/report.copy | cut -c1-16",
+            "mongofiles --db shop delete report.bin 2>&1 | tail -1",
+            "mongosh --quiet shop --eval 'print(\"files:\", db.fs.files.countDocuments(), \" chunks:\", db.fs.chunks.countDocuments())'"
+          ]
+        },
+        {
+          "title": "Step 9 • Clean up",
+          "tag": "cleanup",
+          "explanation": "Remove the scratch collections and files. The sample collections <code>customers</code> and <code>orders</code> are untouched.",
+          "commands": [
+            "mongosh --quiet shop --eval '[\"customers_csv\",\"stock\",\"fs.files\",\"fs.chunks\"].forEach(c=>db[c].drop()); print(db.getCollectionNames())'",
+            "rm -rf /backup/exp; ls /backup | wc -l"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a18",
+      "tabTitle": "18: Crash Recovery & File Copy",
+      "title": "Lab 18: Journaling, crash recovery and a file-copy backup (fsyncLock)",
+      "description": "WiredTiger writes every change to the <strong>journal</strong> before it is applied. If <code>mongod</code> is killed (<code>kill -9</code>) between two checkpoints, the next start <strong>replays the journal</strong> and no acknowledged write with <code>j: true</code> is lost. The lab runs a <strong>second instance on port 27018</strong> (data in <code>/tmp/a18</code>), kills it in the middle of a write load, and watches the recovery in the log. Then a <strong>consistent file copy</strong> of the data directory is taken with <code>fsyncLock</code> and started as a new instance. The shell function <code>m4</code> connects to it.",
+      "details": "<strong>Durability levels:</strong><ul><li>A write is in memory first. <code>w:1</code> = the primary has applied it; <code>j:true</code> = it is also in the <em>journal on disk</em>; <code>w:\"majority\"</code> = a majority of the replica set has it (and, since 5.0, it is journaled on them too).</li><li>The journal is flushed every 100 ms (<code>--journalCommitInterval</code> / <code>storage.journal.commitIntervalMs</code>), so a crash can lose up to 100 ms of writes that were acknowledged with <code>j:false</code> on a standalone server.</li><li><strong>Checkpoint</strong> (every 60 s) is the recovery starting point: recovery = last checkpoint + replay of the journal. A <strong>replica-set</strong> member recovers to a stable timestamp and then fetches the rest from the oplog.</li><li><strong>File-copy backup</strong>: with <code>fsyncLock</code> all writes are blocked and the files are consistent, so a copy of the data directory (including the journal) is a valid backup. Without the lock use a snapshot of the volume (LVM, EBS, ZFS) that covers data and journal atomically. On a replica set this works per member.</li></ul>",
+      "env": "m4() { mongosh --quiet --port 27018 \"$@\"; }",
+      "steps": [
+        {
+          "title": "Step 1 • Start a second instance",
+          "tag": "mongod :27018",
+          "explanation": "A new standalone <code>mongod</code> (no replica set) on port 27018. The standalone has no oplog; durability comes from the journal alone.",
+          "commands": [
+            "rm -rf /tmp/a18 && mkdir -p /tmp/a18/db && mongod --dbpath /tmp/a18/db --port 27018 --bind_ip 127.0.0.1 --fork --logpath /tmp/a18/mongod.log | tail -2",
+            "m4 --eval 'print(db.version(), \"standalone:\", db.hello().setName === undefined)'"
+          ]
+        },
+        {
+          "title": "Step 2 • Write data with and without the journal",
+          "tag": "j:true",
+          "explanation": "1 000 documents are inserted with <code>j: true</code> (each waits for the journal) and then 1 000 documents with <code>w:1, j:false</code>. Both are acknowledged. The last 100 ms of the second kind could be lost in a crash, the first kind not.",
+          "commands": [
+            "m4 lab --eval 'db.durable.drop(); db.fast.drop(); for(let i=1;i<=1000;i++){db.durable.insertOne({_id:i},{writeConcern:{w:1,j:true}})} for(let i=1;i<=1000;i++){db.fast.insertOne({_id:i},{writeConcern:{w:1,j:false}})} print(db.durable.countDocuments(), db.fast.countDocuments())'",
+            "ls -l /tmp/a18/db/journal"
+          ]
+        },
+        {
+          "title": "Step 3 • A write load, and kill -9 in the middle",
+          "tag": "kill -9",
+          "explanation": "A background writer inserts documents with <code>j:true</code> and prints the id of every acknowledged insert to a file. After a few seconds of load (the shell needs about 3 seconds to start on an emulated server) the server is killed with <code>kill -9</code> - the equivalent of a power failure for the process. The writer ends with a network error.",
+          "commands": [
+            "(m4 lab --eval 'db.crash.drop(); for(let i=1;i<=1000000;i++){db.crash.insertOne({_id:i},{writeConcern:{w:1,j:true}}); if(i%10==0){print(i)}}' > /tmp/a18/acked.txt 2>&1 &) ; sleep 8; echo \"acknowledged so far (every 10th printed): $(grep -cE '^[0-9]+$' /tmp/a18/acked.txt) lines, last id $(grep -E '^[0-9]+$' /tmp/a18/acked.txt | tail -1)\"",
+            "kill -9 $(cat /tmp/a18/db/mongod.lock); sleep 2; ps -eo pid,args | grep -c '[2]7018 --bind' || true",
+            "tail -1 /tmp/a18/acked.txt | cut -c1-120; ls -l /tmp/a18/db/mongod.lock"
+          ]
+        },
+        {
+          "title": "Step 4 • Start again: the journal is replayed",
+          "tag": "recovery",
+          "explanation": "A non-empty <code>mongod.lock</code> shows that the last shutdown was <strong>not clean</strong>. The server starts anyway and recovers from the last checkpoint and the journal; the log tells how many records were replayed. Look for <code>Recovering from</code> and <code>WiredTiger recoveryTimestamp</code>.",
+          "commands": [
+            "mongod --dbpath /tmp/a18/db --port 27018 --bind_ip 127.0.0.1 --fork --logpath /tmp/a18/mongod.log | tail -1",
+            "jq -c 'select(.msg|test(\"nclean|ecover|journal|WiredTiger message\";\"i\")) | select(.c==\"STORAGE\" or .c==\"CONTROL\") | {c, msg: .msg[0:100]}' /tmp/a18/mongod.log | tail -6"
+          ]
+        },
+        {
+          "title": "Step 5 • Was an acknowledged write lost?",
+          "tag": "durability check",
+          "explanation": "The highest id the writer <em>printed</em> (every 10th insert) is compared with the number of documents the server holds after recovery. Because every insert used <code>j:true</code>, every acknowledged id must be present: the count is at least the last printed id (it may be higher, because inserts after the last print can also have been journaled).",
+          "commands": [
+            "LAST=$(grep -E '^[0-9]+$' /tmp/a18/acked.txt | tail -1); echo \"last acknowledged id printed by the writer: $LAST\"",
+            "m4 lab --eval 'const n=db.crash.countDocuments(); const mx=db.crash.find().sort({_id:-1}).limit(1).toArray()[0]._id; print(\"documents after recovery:\", n, \" highest _id:\", mx, \" gaps:\", mx-n)'",
+            "m4 lab --eval 'print(\"durable:\", db.durable.countDocuments(), \" fast (j:false):\", db.fast.countDocuments())'"
+          ]
+        },
+        {
+          "title": "Step 6 • Consistent file copy with fsyncLock",
+          "tag": "fsyncLock",
+          "explanation": "<code>fsyncLock</code> flushes everything to disk and <strong>blocks all writes</strong>; the data directory is then a consistent set of files and <code>cp -a</code> is a valid backup. <code>currentOp</code> shows the lock. <code>fsyncUnlock</code> must always follow - a held lock blocks the application. The size and the file list of the copy are shown.",
+          "commands": [
+            "m4 --eval 'printjson({lockCount:db.fsyncLock().lockCount})'",
+            "m4 lab --eval 'print(\"documents in lab.crash:\", db.crash.countDocuments()); print(\"write attempt while locked ...\"); try { db.runCommand({insert:\"crash\", documents:[{_id:\"x\"}], maxTimeMS:1500}) } catch(e) { print(e.codeName || e.message.slice(0,60)) }'",
+            "rm -rf /tmp/a18/copy && cp -a /tmp/a18/db /tmp/a18/copy && du -sh /tmp/a18/copy && ls /tmp/a18/copy | head -5",
+            "m4 --eval 'printjson({lockCount:db.fsyncUnlock().lockCount})'"
+          ]
+        },
+        {
+          "title": "Step 7 • Start the copy as a new instance",
+          "tag": "restore from copy",
+          "explanation": "The copy is started on port 27019 like any data directory. It contains everything up to the lock: the documents recovered in step 5 are all there. Changes made after the copy (an extra document in the original) do not appear in the copy.",
+          "commands": [
+            "m4 lab --eval 'db.crash.insertOne({_id:\"after-copy\"}); print(\"original now:\", db.crash.countDocuments())'",
+            "mongod --dbpath /tmp/a18/copy --port 27019 --bind_ip 127.0.0.1 --fork --logpath /tmp/a18/copy.log | tail -1",
+            "mongosh --quiet --port 27019 lab --eval 'print(\"copy: \", db.crash.countDocuments(), \" has after-copy marker:\", db.crash.countDocuments({_id:\"after-copy\"}))'",
+            "m4 lab --eval 'print(\"original: \", db.crash.countDocuments(), \" has after-copy marker:\", db.crash.countDocuments({_id:\"after-copy\"}))'"
+          ]
+        },
+        {
+          "title": "Step 8 • Clean shutdown and clean up",
+          "tag": "shutdown",
+          "explanation": "A clean <code>shutdown</code> writes a final checkpoint and empties <code>mongod.lock</code>; the next start needs no recovery. Both instances are stopped and the files removed.",
+          "commands": [
+            "mongosh --quiet --port 27019 --eval 'db.getSiblingDB(\"admin\").shutdownServer()' >/dev/null 2>&1; m4 --eval 'db.getSiblingDB(\"admin\").shutdownServer()' >/dev/null 2>&1; sleep 3; ls -l /tmp/a18/copy/mongod.lock /tmp/a18/db/mongod.lock",
+            "rm -rf /tmp/a18; ls /tmp | grep -c a18 || true"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a19",
+      "tabTitle": "19: Maintenance & Limits",
+      "title": "Lab 19: Maintenance, collMod, compact, cursors, connections and limits",
+      "description": "Day-to-day administration: reclaim the space of a shrunk collection with <code>compact</code>, change collection settings online with <code>collMod</code>, build and watch an index build, find idle cursors and sessions, <strong>limit connections</strong>, and use the <code>$currentOp</code> / <code>$collStats</code> / <code>$sessions</code> views. The last steps stop and start a server cleanly.",
+      "details": "<strong>Space and limits:</strong><ul><li>Deleted documents leave free space <em>inside</em> the WiredTiger file; it is reused by later inserts but returned to the OS only by <code>compact</code> or by dropping the collection / rebuilding the index. <code>compact</code> blocks the collection for writes while it runs (since 8.0 it only locks while it moves, and <code>autoCompact</code> can run it in the background).</li><li><code>collMod</code> changes validators, TTL, <code>expireAfterSeconds</code>, index visibility, <code>changeStreamPreAndPostImages</code>, <code>recordPreImages</code> and <code>prepareUnique</code> without a rebuild.</li><li>Connections: <code>net.maxIncomingConnections</code> (default 65 536, but bounded by the file-descriptor limit; <code>ulimit -n</code>), <code>maxConns</code> in the connection string of the client pool, <code>connections.available</code> in <code>serverStatus</code>.</li><li><code>$currentOp</code> / <code>$sessions</code> / <code>$listLocalSessions</code> are aggregation stages: filter and sort them like any collection; <code>killSessions</code> and <code>killCursors</code> stop what is not needed.</li></ul>",
+      "steps": [
+        {
+          "title": "Step 1 • Create free space and measure it",
+          "tag": "freeStorage",
+          "explanation": "100 000 documents with incompressible text are loaded, then 90 % are deleted. The file keeps its size (it even grows a little while the deleted pages are rewritten): the freed pages are <em>reusable</em> (<code>file bytes available for reuse</code>) but not returned to the operating system. The command waits a few seconds, because WiredTiger only marks the pages reusable after the following checkpoints.",
+          "commands": [
+            "mongosh --quiet lab --eval 'const rnd=()=>{let s=\"\";for(let i=0;i<20;i++){s+=Math.random().toString(36).slice(2)} return s}; db.big.drop(); for(let k=0;k<100;k++){const b=[]; for(let i=0;i<1000;i++){const n=k*1000+i; b.push({_id:n, pad:rnd(), n:n})} db.big.insertMany(b)} db.adminCommand({fsync:1}); sleep(2000); db.adminCommand({fsync:1}); let s=db.big.stats(); print(\"loaded:  docs\", s.count, \" storageSize MB\", (s.storageSize/1048576).toFixed(1))'",
+            "mongosh --quiet lab --eval 'db.big.deleteMany({n:{$lt:90000}}); for(let i=0;i<4;i++){db.adminCommand({fsync:1}); sleep(2500)} const s=db.big.stats(); print(\"deleted: docs\", s.count, \" storageSize MB\", (s.storageSize/1048576).toFixed(1), \" reusable MB\", (s.wiredTiger[\"block-manager\"][\"file bytes available for reuse\"]/1048576).toFixed(1))'",
+            "ls -lh /data/db/collection-* | sort -k5 -h | tail -1 | awk '{print $5, $9}'"
+          ]
+        },
+        {
+          "title": "Step 2 • compact",
+          "tag": "compact",
+          "explanation": "<code>compact</code> releases the free blocks to the operating system and defragments the file; it does not block reads and writes of the database. On a replica-set <em>primary</em> it needs <code>force: true</code> (otherwise it refuses, because it slows the primary - normally it is run on a secondary, one member at a time). <code>bytesFreed</code> is the result; a second run frees nothing. The storage size drops to about the size of the 10 000 remaining documents.",
+          "commands": [
+            "mongosh --quiet lab --eval 'const r=db.runCommand({compact:\"big\", force:true}); print(\"compact ok:\", r.ok, \" bytesFreed MB:\", (r.bytesFreed/1048576).toFixed(1)); db.adminCommand({fsync:1}); sleep(2000); const s=db.big.stats(); print(\"after:   docs\", s.count, \" storageSize MB\", (s.storageSize/1048576).toFixed(1), \" reusable MB\", (s.wiredTiger[\"block-manager\"][\"file bytes available for reuse\"]/1048576).toFixed(1))'",
+            "mongosh --quiet lab --eval 'const r=db.runCommand({compact:\"big\", force:true}); print(\"second compact, bytesFreed:\", r.bytesFreed)'",
+            "ls -lh /data/db/collection-* | sort -k5 -h | tail -1 | awk '{print $5, $9}'"
+          ]
+        },
+        {
+          "title": "Step 3 • collMod: validator, TTL, unique",
+          "tag": "collMod",
+          "explanation": "<code>collMod</code> changes a live collection: a TTL index <code>expireAfterSeconds</code> (no rebuild), a validator, or converts an index into a unique one in two phases (<code>prepareUnique</code> then <code>unique</code>). Each command returns <code>ok: 1</code>.",
+          "commands": [
+            "mongosh --quiet lab --eval 'db.ev.drop(); db.ev.insertMany([{_id:1,k:\"a\",ts:new Date()},{_id:2,k:\"b\",ts:new Date()}]); db.ev.createIndex({ts:1},{expireAfterSeconds:3600}); printjson(db.runCommand({collMod:\"ev\", index:{keyPattern:{ts:1}, expireAfterSeconds:60}}).expireAfterSeconds_new)'",
+            "mongosh --quiet lab --eval 'db.ev.createIndex({k:1}); db.runCommand({collMod:\"ev\", index:{keyPattern:{k:1}, prepareUnique:true}}); try { db.ev.insertOne({_id:3,k:\"a\"}) } catch(e) { print(\"duplicate refused:\", e.code) } printjson(db.runCommand({collMod:\"ev\", index:{keyPattern:{k:1}, unique:true}}).unique_new)'",
+            "mongosh --quiet lab --eval 'printjson(db.ev.getIndexes().map(i=>({name:i.name,unique:i.unique,ttl:i.expireAfterSeconds})))'"
+          ]
+        },
+        {
+          "title": "Step 4 • Watch an index build",
+          "tag": "currentOp",
+          "explanation": "An index build is an <em>operation</em> like any other: while it runs, <code>currentOp</code> with <code>msg: /Index Build/</code> shows the phase and the progress (<code>done</code> / <code>total</code>). The collection gets 60 000 more documents and an index on the long string field; the loop polls every 0.7 seconds. The first polls show <em>no index build running</em>, because the data is still being inserted; the build is short, so only one or two polls may catch it. Index builds do not block reads and writes (lab 6).",
+          "commands": [
+            "(mongosh --quiet lab --eval 'db.big.dropIndexes(); db.big.insertMany(Array.from({length:60000},(_,i)=>({_id:1000000+i, pad:\"y\".repeat(150)+i, n:i}))); db.big.createIndex({pad:1})' > /tmp/ib.out 2>&1 &); sleep 0.5; echo started",
+            "for i in $(seq 1 10); do mongosh --quiet --eval 'const o=db.currentOp({\"msg\":/Index Build/}).inprog[0]; print(o ? o.msg.slice(0,60) + \" \" + JSON.stringify(o.progress) : \"no index build running\")'; sleep 0.7; done",
+            "sleep 3; cat /tmp/ib.out | tail -2; rm -f /tmp/ib.out",
+            "mongosh --quiet lab --eval 'printjson(db.big.getIndexes().map(i=>i.name))'"
+          ]
+        },
+        {
+          "title": "Step 5 • Cursors and sessions",
+          "tag": "$listLocalSessions",
+          "explanation": "An open cursor holds server resources; <code>serverStatus().metrics.cursor</code> counts open and timed-out cursors. A <code>find</code> with a small <code>batchSize</code> leaves a cursor open on the server: its id is the 64-bit number in the reply. A client that does not close it leaves it there until <code>cursorTimeoutMillis</code> (10 minutes) expires. <code>$listLocalSessions</code> lists the sessions of the server; <code>killCursors</code> closes one.",
+          "commands": [
+            "mongosh --quiet lab --eval 'const r=db.runCommand({find:\"big\", batchSize:2}); const id=r.cursor.id; print(\"cursor id:\", id, \" first batch:\", r.cursor.firstBatch.length, \"documents\"); print(\"open cursors:\", db.serverStatus().metrics.cursor.open.total, \" timed out so far:\", db.serverStatus().metrics.cursor.timedOut); print(\"cursors killed:\", db.runCommand({killCursors:\"big\", cursors:[id]}).cursorsKilled.length); print(\"open cursors now:\", db.serverStatus().metrics.cursor.open.total)'",
+            "mongosh --quiet --eval 'const s=db.aggregate([{$listLocalSessions:{allUsers:true}},{$project:{lastUse:1}}]).toArray(); print(\"local sessions:\", s.length, \" last used:\", s[0].lastUse)'",
+            "mongosh --quiet --eval 'printjson(db.runCommand({refreshSessions:[]}).ok); print(db.getSiblingDB(\"config\").system.sessions.countDocuments(), \"persisted sessions\")'"
+          ]
+        },
+        {
+          "title": "Step 6 • Connections and limits",
+          "tag": "maxIncomingConnections",
+          "explanation": "<code>connections</code> in <code>serverStatus</code> shows current, available and total; <code>available</code> is derived from the file-descriptor limit of the process (<code>/proc/1/limits</code>). A second instance on port 27018 is started with <code>--maxConns 15</code>: fifteen background <code>mongosh</code> processes occupy all connections (each one also holds a monitoring connection, so fewer clients suffice), and the next client is <strong>refused</strong> (this fails on purpose). The log line <em>Connection refused because there are too many open connections</em> and <code>connections.rejected</code> document it.",
+          "commands": [
+            "mongosh --quiet --eval 'printjson(db.serverStatus().connections)'",
+            "grep 'open files' /proc/1/limits",
+            "rm -rf /tmp/a19 && mkdir -p /tmp/a19 && mongod --dbpath /tmp/a19 --port 27018 --bind_ip 127.0.0.1 --maxConns 15 --fork --logpath /tmp/a19.log | tail -1",
+            "for i in $(seq 1 15); do (mongosh --quiet --port 27018 --eval 'sleep(15000)' >/dev/null 2>&1 &); done; sleep 6; mongosh --quiet 'mongodb://127.0.0.1:27018/?serverSelectionTimeoutMS=3000' --eval 'db.hello().ok' 2>&1 | cut -c1-120",
+            "jq -c 'select(.msg|test(\"onnection refused|too many\";\"i\")) | {msg:.msg[0:80]}' /tmp/a19.log | tail -2; sleep 10; mongosh --quiet --port 27018 --eval 'const c=db.serverStatus().connections; print(\"connections now: current\", c.current, \" rejected\", c.rejected)'"
+          ]
+        },
+        {
+          "title": "Step 7 • Kill a session and an operation",
+          "tag": "killSessions",
+          "explanation": "A long-running <code>find</code> with a <code>$where</code> sleeps in a background session; <code>$currentOp</code> finds it by namespace; <code>killOp</code> stops the operation (the background client prints an <em>operation was interrupted</em> error); <code>killAllSessions</code> would end all sessions of a user. <code>maxTimeMS</code> is the client-side way to limit an operation - the last command is cancelled after 500 ms (<em>operation exceeded time limit</em>, fails on purpose).",
+          "commands": [
+            "(mongosh --quiet lab --eval 'db.big.find({$where:\"sleep(50) || true\"}).limit(300).itcount()' > /tmp/k.out 2>&1 &); sleep 2; mongosh --quiet --eval 'printjson(db.getSiblingDB(\"admin\").aggregate([{$currentOp:{allUsers:true}},{$match:{ns:\"lab.big\", op:\"query\"}},{$project:{_id:0,opid:1,secs_running:1,planSummary:1}}]).toArray())'",
+            "mongosh --quiet --eval 'const o=db.currentOp({ns:\"lab.big\",op:\"query\",active:true}).inprog[0]; printjson(db.killOp(o.opid).ok)'; sleep 1; tail -1 /tmp/k.out | cut -c1-140; rm -f /tmp/k.out",
+            "mongosh --quiet lab --eval 'db.big.find({$where:\"sleep(200) || true\"}).maxTimeMS(500).itcount()'"
+          ]
+        },
+        {
+          "title": "Step 8 • Clean shutdown and restart of the second instance",
+          "tag": "shutdown",
+          "explanation": "<code>shutdownServer()</code> (<code>timeoutSecs</code> lets secondaries catch up first on a replica set) ends the second instance cleanly; the same <code>mongod</code> command starts it again and it needs no recovery. The main server is not restarted here (it is process 1 of the container). Clean up the lab collections.",
+          "commands": [
+            "mongosh --quiet --port 27018 --eval 'db.getSiblingDB(\"admin\").shutdownServer({timeoutSecs:5})' >/dev/null 2>&1; sleep 3; ls -l /tmp/a19/mongod.lock; mongod --dbpath /tmp/a19 --port 27018 --bind_ip 127.0.0.1 --fork --logpath /tmp/a19.log | tail -1; sleep 1; mongosh --quiet --port 27018 --eval 'print(\"restarted, up\", db.serverStatus().uptime, \"s\")'",
+            "mongosh --quiet --port 27018 --eval 'db.getSiblingDB(\"admin\").shutdownServer()' >/dev/null 2>&1; sleep 2; rm -rf /tmp/a19 /tmp/a19.log*",
+            "mongosh --quiet lab --eval 'db.big.drop(); db.ev.drop(); print(db.getCollectionNames())'",
+            "mongosh --quiet --eval 'db.getSiblingDB(\"lab\").dropDatabase(); print(\"lab database dropped\")'"
+          ]
+        }
+      ]
+    }
+  ]
+}

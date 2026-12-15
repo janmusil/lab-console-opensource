@@ -30,7 +30,7 @@
 <line x1="32" y1="319" x2="46" y2="319" stroke="#a8a8a8" stroke-width="1.2"/>
 <rect x="46" y="306" width="83.2" height="26" rx="5" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.2"/>
 <text xml:space="preserve" x="56" y="323" font-family="Menlo, Consolas, Courier New, monospace" font-size="12.5" fill="#6929c4" font-weight="bold" text-anchor="start">&lt;stack&gt;/</text>
-<text xml:space="preserve" x="139.2" y="323" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#525252" font-weight="normal" text-anchor="start">informix/  postgresql/  db2/   (one directory per technology)</text>
+<text xml:space="preserve" x="139.2" y="323" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#525252" font-weight="normal" text-anchor="start">postgresql/  mysql/  mongodb/   (one directory per technology)</text>
 <line x1="58" y1="349" x2="72" y2="349" stroke="#a8a8a8" stroke-width="1.2"/>
 <rect x="72" y="336" width="162.20000000000002" height="26" rx="5" fill="#f3e8ff" stroke="#8a3ffc" stroke-width="1.2"/>
 <text xml:space="preserve" x="82" y="353" font-family="Menlo, Consolas, Courier New, monospace" font-size="12.5" fill="#6929c4" font-weight="normal" text-anchor="start">podman-compose.yml</text>

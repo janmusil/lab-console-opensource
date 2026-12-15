@@ -13,7 +13,7 @@ specific to PostgreSQL.
 | Terminal user | the `postgres` OS user, login shell |
 | Volumes | `pg-lab-data` (cluster, `/var/lib/postgresql`), `pg-lab-backup` (`/backup`: WAL archive and backups), `pg-lab-tblspc` (`/tblspc`: tablespace lab) |
 | Host ports | 5432 (PostgreSQL), 7682 (direct ttyd) |
-| Licence | none to accept |
+| Licence | none to accept (PostgreSQL License) |
 
 ## Prerequisites
 
@@ -148,4 +148,5 @@ cluster makes `archive_command` fail ("test ! -f" on an existing file).
 
 The files of this stack (compose file, wrapper script, lab sets, notes) are licensed under the
 [Apache License 2.0](../LICENSE). The database image itself is not part of this repository and stays
-under its own license.
+under its own license. PostgreSQL is released under the permissive PostgreSQL License; the Debian base of the image carries its own package licences. See [../THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) for the licences of
+all components and the trademark notices, and [../DISCLAIMER.md](../DISCLAIMER.md).

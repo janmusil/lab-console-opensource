@@ -1,8 +1,8 @@
-# Lab Console
+# Lab Console - open-source database stacks
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-An interactive **hands-on lab platform for databases**: the browser shows the lab text on the left and a **live terminal inside the database container** on the right, and every command in the lab text is a button that types and runs it in that terminal, so the learner reads, clicks and sees the real output of the real database. To try it, get the source with `git clone https://github.com/janmusil/lab-console.git` (update later with `git pull`), change into a stack directory (`cd lab-console/<stack>`), copy the sample configuration with `cp .env.example .env` (check the stack's `NOTES.md` for any required settings such as licence acceptance), build the console image (on Linux/macOS: `podman-compose build web-app`; on Windows: `.\build-multiarch.ps1`, see [section 10.1](#101-windows)), start it with `podman-compose up -d`, and open **http://localhost:8888**; the prerequisites are listed in [section 3.1](#31-prerequisites).
+An interactive **hands-on lab platform for databases**: the browser shows the lab text on the left and a **live terminal inside the database container** on the right, and every command in the lab text is a button that types and runs it in that terminal, so the learner reads, clicks and sees the real output of the real database. To try it, get the source with `git clone https://github.com/janmusil/lab-console.git` (update later with `git pull`), change into a stack directory (`cd lab-console/<stack>`), copy the sample configuration with `cp .env.example .env` (check the stack's `NOTES.md` for stack-specific settings), build the console image (on Linux/macOS: `podman-compose build web-app`; on Windows: `.\build-multiarch.ps1`, see [section 10.1](#101-windows)), start it with `podman-compose up -d`, and open **http://localhost:8888**; the prerequisites are listed in [section 3.1](#31-prerequisites).
 
 * **One common console** (`web-app/`) - plain static HTML/JS behind nginx, with no database-specific code.
 * **One directory per database stack** (`<stack>/`) - the stock database image, a small wrapper that adds the web terminal, a compose file, and the lab sets.
@@ -13,26 +13,27 @@ A **stack** is the directory of one database: its image, compose file, wrapper a
 stack directory has a `NOTES.md` with everything that is specific to that database: image,
 licence, environment variables, wrapper script, port mappings, resource needs, lab dependencies and
 known limits. This file describes only the platform and how to use it. The table below shows
-**sample stack directories** (any directory next to `web-app/` with a `NOTES.md` is a stack):
+**stack directories** of the open-source databases (any directory next to `web-app/` with a `NOTES.md` is a stack):
 
-| Sample stack directory | Notes & details |
+| Stack directory | Notes & details |
 |---|---|
-| [`informix/`](informix/) | [informix/NOTES.md](informix/NOTES.md) |
 | [`postgresql/`](postgresql/) | [postgresql/NOTES.md](postgresql/NOTES.md) |
-| [`db2/`](db2/) | [db2/NOTES.md](db2/NOTES.md) |
+| [`mysql/`](mysql/) | [mysql/NOTES.md](mysql/NOTES.md) |
+| [`mongodb/`](mongodb/) | [mongodb/NOTES.md](mongodb/NOTES.md) |
 
 > **Disclaimer:** The information presented in this repository is intended for technical education and
 > demonstration purposes only and reflects the author's understanding and experience. Lab Console is an
-> independent, illustrative training environment built around unmodified vendor container images of the
-> database products it uses (such as IBM Informix and IBM Db2). It should not be interpreted as an
-> officially supported product or feature of IBM or of any other database vendor, nor as a roadmap
-> commitment or announcement of future functionality. Any examples, command outputs, performance
-> observations, or lab results are specific to the environment and product versions in which they were
-> evaluated and may vary. The labs include exercises that change, break or delete data, and the console
-> provides unauthenticated shell access to the database container, so use it only on isolated,
-> non-production systems. Readers should independently assess compatibility, security, performance, and
-> suitability before considering use in production environments. Official vendor product documentation,
-> licensing terms, and support policies take precedence.
+> independent, illustrative training environment built around unmodified container images of the
+> database products it uses (PostgreSQL, MySQL and MongoDB). It is not an officially supported product
+> or feature of any of these projects or of their vendors, and it is not endorsed by them. Any examples,
+> command outputs, performance observations, or lab results are specific to the environment and product
+> versions in which they were evaluated and may vary. The labs include exercises that change, break or
+> delete data, and the console provides unauthenticated shell access to the database container, so use
+> it only on isolated, non-production systems. Readers should independently assess compatibility,
+> security, performance, and suitability before considering use in production environments. Official
+> product documentation, licensing terms, and support policies take precedence. The full text is in
+> [DISCLAIMER.md](DISCLAIMER.md); third-party licences and trademarks are listed in [NOTICE](NOTICE) and
+> [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ---
 
@@ -50,7 +51,7 @@ known limits. This file describes only the platform and how to use it. The table
 10. [Platforms (Intel/AMD, Apple Silicon, Windows)](#10-platforms-intelamd-apple-silicon-windows)
 11. [Security](#11-security)
 12. [Troubleshooting](#12-troubleshooting)
-13. [License and contributing](#13-license-and-contributing)
+13. [License, legal notices and contributing](#13-license-legal-notices-and-contributing)
 
 ---
 
@@ -135,16 +136,15 @@ Common to all stacks:
 | **Host OS** | Linux, macOS (Intel or Apple Silicon) or Windows 10/11 with WSL 2 ([section 10](#10-platforms-intelamd-apple-silicon-windows)). The labs themselves run in Linux containers. |
 | **Container engine** | **podman** 4.x or newer (tested with 5.x). On macOS and Windows a running `podman machine` (Linux VM) is required. Docker is not tested. |
 | **Compose tool** | `podman-compose` **or** `podman compose` with Docker Compose v2 as provider. The compose files are named `podman-compose.yml`. |
-| **Rootful containers** | Needed if the stack uses privileged containers (see stack's `NOTES.md`). Linux: run podman as root or use a rootful machine; macOS/Windows: `podman machine init --rootful`. |
 | **Resources** | Varies by database (CPU, RAM, free disk). See the *Prerequisites* section in the stack's `NOTES.md`. On macOS/Windows allocate sufficient resources to the podman machine: `podman machine set --cpus 4 --memory 8192`. |
 | **Internet access** | On the first start: pull the images (`docker.io/library/nginx` for the console, plus the database image from its registry) and let the wrapper download the `ttyd` binary from `github.com`. The binary lives in the container file system, so it is downloaded again whenever the container is **re-created** (not on a plain restart). Behind a proxy, configure it for podman and for the podman machine. |
 | **Free host ports** | `8888` (console), `8889` (second web UI proxy), plus the stack's service port and direct terminal port - see [section 5.4](#54-default-host-ports) and the stack's `NOTES.md`. Ports below 1024 are not used. |
 | **Browser** | Any current Chrome, Edge, Firefox or Safari. It must allow WebSockets (the terminal) and local storage (settings, editor). |
 | **Git** (optional) | To clone the repository. On Windows use Git for Windows; [`.gitattributes`](.gitattributes) keeps the scripts at LF line endings. |
-| **Licence** | If required by the vendor image, accept the licence in `.env` as documented in that stack's `NOTES.md`. |
+| **Licences** | Nothing has to be accepted to start a stack. The licences of the database images are summarised in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). |
 | **Only one stack at a time** | The console container name and ports are the same in every stack. |
 
-Stack-specific prerequisites (image, platform, licence, memory, disk, ports): see the *Prerequisites* section in
+Stack-specific prerequisites (image, platform, memory, disk, ports): see the *Prerequisites* section in
 the respective stack's `NOTES.md`.
 
 Check the tools before you start:
@@ -160,7 +160,7 @@ podman info                          # must work without errors (macOS/Windows: 
 ```bash
 cd <stack>                           # navigate to the stack directory
 cp .env.example .env                 # optional but recommended (see section 5)
-# If required by the stack: edit .env (e.g. set licence acceptance; see stack's NOTES.md)
+# optional: edit .env (passwords, ports; see the stack's NOTES.md)
 podman-compose build web-app         # builds the common console image (see section 10.1 for Windows)
 podman-compose up -d                 # database service + console
 ```
@@ -498,11 +498,10 @@ data need no change.
 1. Install **Podman** (Podman Desktop or `winget install RedHat.Podman`) and create/start the Linux VM.
    WSL 2 is the default backend and is recommended; Hyper-V also works:
    ```powershell
-   podman machine init --rootful      # rootful is needed if your stack uses privileged containers
+   podman machine init
    podman machine start
    podman info                        # must print without errors
    ```
-   If the machine already exists as rootless: `podman machine stop; podman machine set --rootful; podman machine start`.
 2. Install a compose tool. **Recommended:** Docker Compose v2 (`winget install Docker.DockerCompose`,
    or the `docker-compose.exe` that Podman Desktop offers to install); the built-in `podman compose`
    then uses it as provider. Alternative: `pip install podman-compose`.
@@ -555,7 +554,7 @@ This is a **training environment**. Treat it that way:
 
 * The terminal gives **full shell access** to the database container, **without a login**, to anyone who can open
   `http://<host>:8888/terminal/` or the direct ttyd port. Do not expose the console or the published ports to an untrusted network.
-* Database containers run **privileged** where the database image needs it (see stack `NOTES.md`).
+* Database containers are **not privileged**; rootless podman is sufficient.
 * Passwords in sample `.env` files are lab values. Do not reuse them.
 * The lab folder is mounted **read-only**; the editor stores changes in the browser only.
 * The stock vendor images are not modified, but the wrapper **downloads the ttyd binary from GitHub** at start.
@@ -566,8 +565,8 @@ This is a **training environment**. Treat it that way:
 
 | Symptom | Likely cause and fix |
 |---|---|
-| Right pane says *"Terminal host ... is not reachable"* (503) | The database container is not running or ttyd has not started yet (first start, or licence was not accepted). Check `podman ps`, `podman logs <service-container>`, then press **Reconnect**. |
-| Container exits immediately at start | Required configuration or licence acceptance is missing. Set required variables in `.env` (see stack's `NOTES.md`). |
+| Right pane says *"Terminal host ... is not reachable"* (503) | The database container is not running or ttyd has not started yet (first start). Check `podman ps`, `podman logs <service-container>`, then press **Reconnect**. |
+| Container exits immediately at start | A required setting is wrong or missing. Check `podman logs <service-container>` and the variables in `.env` (see stack's `NOTES.md`). |
 | Terminal never appears; log says *could not download ttyd* | No internet access from the container on the first start. Fix the network or place a ttyd binary at the path used by the wrapper. |
 | *"No lab material found"* | `LABS_DIR` does not contain sub-folders with a `lab-data.json`, or the folder is not mounted (check the path and the `:z` SELinux option on Linux). |
 | Lab text changed on disk but the page shows the old text | A browser copy from the editor is in use (*Custom Config* badge). Click **✕** next to it. |
@@ -577,7 +576,6 @@ This is a **training environment**. Treat it that way:
 | Slow container start on Apple Silicon / ARM | The amd64 image is emulated; see stack's `NOTES.md`. |
 | Windows: `\r: command not found` / `bad interpreter` in the container log | The wrapper script was saved with CRLF line endings. Re-checkout with the repository's `.gitattributes`, or convert `db/entrypoint-ext.sh` to LF. |
 | Windows: `podman-compose` fails with *invalid volume* / a `C:\...` path | Old `podman-compose` versions mis-parse drive letters. Use `podman compose -f podman-compose.yml ...` with Docker Compose as provider, or run from WSL 2. |
-| Windows: `Error: ... requires a rootful machine` / privileged container fails | `podman machine set --rootful`, then restart the machine. |
 | Windows: `http://localhost:8888` does not open | Port reserved or used on Windows (see section 10.1), or the podman machine is stopped (`podman machine start`). |
 | Everything changed unexpectedly | Start from scratch with `podman-compose down -v` and run the labs again in order. |
 
@@ -585,17 +583,37 @@ Stack-specific details and troubleshooting are in the `NOTES.md` of each stack (
 
 ---
 
-## 13. License and contributing
+## 13. License, legal notices and contributing
 
 Lab Console is open source under the **[Apache License 2.0](LICENSE)** (see also [NOTICE](NOTICE)).
 This covers everything in this repository: the console (`web-app/`), the compose files and wrapper
 scripts, the lab sets (`*/labs/`), the documentation and the scripts. You may use, modify and
 redistribute it, also commercially, under the terms of that license.
 
-**Not covered:** third-party databases and container images. Stacks pull stock vendor images and download the `ttyd`
-binary (MIT) at run time. They remain under their own licenses; proprietary images may require you to accept
-vendor license terms (see stack's `NOTES.md`). Database product names are trademarks of their owners; this project is
-independent of them.
+**Not covered:** third-party software. This repository contains **no database software and no container
+image**. The stacks pull stock images from `docker.io` and download the `ttyd` binary (MIT) at run time.
+Those components remain under their own licenses, which apply to you when you pull and run them:
+
+| Component | Licence | Note |
+|---|---|---|
+| PostgreSQL | PostgreSQL License | permissive |
+| MySQL Community Server, MySQL Shell | GPL v2 | copyleft applies if you *redistribute* the image or a modified server |
+| MongoDB Community Server | SSPL v1 | not an OSI-approved licence; section 13 applies if you offer MongoDB *as a service* to third parties |
+| nginx, ttyd | BSD-2-Clause, MIT | |
+
+Details, attribution of the base operating systems and the trademark notices are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Product names are trademarks of their owners; this
+project is independent of them and not endorsed by them.
+
+| Document | Content |
+|---|---|
+| [LICENSE](LICENSE) | Apache License 2.0 (this repository) |
+| [NOTICE](NOTICE) | Copyright and third-party summary |
+| [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) | Licences of the images and downloaded tools, trademarks |
+| [DISCLAIMER.md](DISCLAIMER.md) | Educational use, no warranty, data loss, security |
+| [SECURITY.md](SECURITY.md) | Security model of the training environment, reporting |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute, licence of contributions |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community rules |
 
 Contributions are welcome - for example new lab sets, corrections of command output for another
 database version, or a new database stack ([section 8](#8-adding-a-new-database-stack)). Open an issue
