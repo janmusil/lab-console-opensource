@@ -17,8 +17,8 @@ directory that uses the stock image of the database (nothing is modified). Open 
 ## Get it from GitHub
 
 ```bash
-git clone https://github.com/janmusil/lab-console.git
-cd lab-console
+git clone https://github.com/janmusil/lab-console-opensource.git
+cd lab-console-opensource
 ```
 
 Update later with `git pull`.

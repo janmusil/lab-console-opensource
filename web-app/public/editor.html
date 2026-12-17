@@ -1004,15 +1004,19 @@
                 const currentStep = currentLab.steps[selectedStepIndex];
                 if (!currentStep) return;
 
-                const commandsListHtml = (currentStep.commands || []).map((cmd, cIdx) => `
-                    <div class="command-item">
+                const commandsListHtml = (currentStep.commands || []).map((item, cIdx) => {
+                    const cmd = cmdText(item);
+                    const cmt = cmdComment(item);
+                    return `
+                    <div class="command-item" style="flex-wrap:wrap;">
+                        <input type="text" value="${escapeQuotes(cmt)}" oninput="updateCommandComment(${cIdx}, this.value)" placeholder="Comment (HTML) shown above the command - what it does and why" style="flex-basis:100%; margin-bottom:3px; opacity:0.85;">
                         <span style="color:#24a148; font-family:var(--font-mono); font-size:11px;">$</span>
                         <input type="text" value="${escapeQuotes(cmd)}" oninput="updateCommand(${cIdx}, this.value)" placeholder="Enter command or script...">
                         <button class="icon-btn" onclick="moveCommand(${cIdx}, -1)" title="Move Command Up" ${cIdx === 0 ? 'disabled style="opacity:0.3"' : ''}>▲</button>
                         <button class="icon-btn" onclick="moveCommand(${cIdx}, 1)" title="Move Command Down" ${cIdx === (currentStep.commands.length - 1) ? 'disabled style="opacity:0.3"' : ''}>▼</button>
                         <button class="icon-btn" onclick="deleteCommand(${cIdx})" title="Delete Command" style="color:#ff8389;">×</button>
                     </div>
-                `).join('');
+                `;}).join('');
 
                 pane.innerHTML = `
                     <div class="form-section">
@@ -1146,10 +1150,11 @@
                             ${currentStep.explanation || 'Step explanation...'}
                         </div>
                         <div class="preview-card-commands">
-                            ${(currentStep.commands && currentStep.commands.length > 0) ? currentStep.commands.map(cmd => `
+                            ${(currentStep.commands && currentStep.commands.length > 0) ? currentStep.commands.map(item => `
+                                ${cmdComment(item) ? `<div style="color:var(--text-muted); font-size:10.5px; margin:5px 0 2px;">${cmdComment(item)}</div>` : ''}
                                 <div class="preview-cmd-line">
                                     <span class="preview-cmd-prompt">$</span>
-                                    <span>${escapeHtml(cmd)}</span>
+                                    <span>${escapeHtml(cmdText(item))}</span>
                                 </div>
                             `).join('') : '<div style="color:var(--text-muted); font-size:10.5px;">No commands</div>'}
                         </div>
@@ -1181,10 +1186,27 @@
             syncToRawJsonTextarea();
         }
 
+        // A command is a plain string or { cmd, comment }
+        function cmdText(item) { return typeof item === 'string' ? item : (item && item.cmd) || ''; }
+        function cmdComment(item) { return typeof item === 'string' ? '' : (item && item.comment) || ''; }
+
+        // Store a plain string when there is no comment, otherwise { cmd, comment }
+        function setCommand(step, cIdx, cmd, comment) {
+            step.commands[cIdx] = comment ? { cmd: cmd, comment: comment } : cmd;
+        }
+
         function updateCommand(cIdx, val) {
             const step = labData.labs[selectedLabIndex]?.steps[selectedStepIndex];
             if (!step || !step.commands) return;
-            step.commands[cIdx] = val;
+            setCommand(step, cIdx, val, cmdComment(step.commands[cIdx]));
+            renderLivePreview();
+            syncToRawJsonTextarea();
+        }
+
+        function updateCommandComment(cIdx, val) {
+            const step = labData.labs[selectedLabIndex]?.steps[selectedStepIndex];
+            if (!step || !step.commands) return;
+            setCommand(step, cIdx, cmdText(step.commands[cIdx]), val);
             renderLivePreview();
             syncToRawJsonTextarea();
         }

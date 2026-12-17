@@ -28,7 +28,7 @@ third-party database images, nginx or ttyd - report those to their maintainers.
 ## Reporting
 
 Use **GitHub private vulnerability reporting** ("Security" tab -> "Report a vulnerability") of
-<https://github.com/janmusil/lab-console>. If it is not available, open an issue that does **not**
+<https://github.com/janmusil/lab-console-opensource>. If it is not available, open an issue that does **not**
 contain exploit details and ask for a private channel. The project is maintained on a best-effort
 basis; there is no service-level agreement.
 

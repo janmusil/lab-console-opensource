@@ -2,7 +2,7 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-An interactive **hands-on lab platform for databases**: the browser shows the lab text on the left and a **live terminal inside the database container** on the right, and every command in the lab text is a button that types and runs it in that terminal, so the learner reads, clicks and sees the real output of the real database. To try it, get the source with `git clone https://github.com/janmusil/lab-console.git` (update later with `git pull`), change into a stack directory (`cd lab-console/<stack>`), copy the sample configuration with `cp .env.example .env` (check the stack's `NOTES.md` for stack-specific settings), build the console image (on Linux/macOS: `podman-compose build web-app`; on Windows: `.\build-multiarch.ps1`, see [section 10.1](#101-windows)), start it with `podman-compose up -d`, and open **http://localhost:8888**; the prerequisites are listed in [section 3.1](#31-prerequisites).
+An interactive **hands-on lab platform for databases**: the browser shows the lab text on the left and a **live terminal inside the database container** on the right, and every command in the lab text is a button that types and runs it in that terminal, so the learner reads, clicks and sees the real output of the real database. To try it, get the source with `git clone https://github.com/janmusil/lab-console-opensource.git` (update later with `git pull`), change into a stack directory (`cd lab-console-opensource/<stack>`), copy the sample configuration with `cp .env.example .env` (check the stack's `NOTES.md` for stack-specific settings), build the console image (on Linux/macOS: `podman-compose build web-app`; on Windows: `.\build-multiarch.ps1`, see [section 10.1](#101-windows)), start it with `podman-compose up -d`, and open **http://localhost:8888**; the prerequisites are listed in [section 3.1](#31-prerequisites).
 
 * **One common console** (`web-app/`) - plain static HTML/JS behind nginx, with no database-specific code.
 * **One directory per database stack** (`<stack>/`) - the stock database image, a small wrapper that adds the web terminal, a compose file, and the lab sets.
@@ -100,7 +100,7 @@ flowchart LR
 <details><summary>Text version of the tree</summary>
 
 ```
-lab-console/
+lab-console-opensource/
 ├── web-app/                       # COMMON console (no database knowledge)
 │   ├── Dockerfile                 #   nginx:alpine + static files
 │   ├── templates/default.conf.template   # nginx config: /labs listing, /terminal proxy, second web UI proxy
@@ -367,8 +367,8 @@ A lab set is a folder `labs/<name>/` with two files.
           "explanation": "HTML: <code>, <strong>, <em> ...",
           "targetTerminal": 2, // optional (split labs): 1 (default) or 2
           "commands": [
-            "ps -ef | head", // each string is one clickable chip
-            "echo done"
+            "ps -ef | head", // a string = one clickable chip
+            { "cmd": "echo done", "comment": "HTML: what the command does, option by option" } // chip with a comment shown above it
           ]
         }
       ]
@@ -380,7 +380,7 @@ A lab set is a folder `labs/<name>/` with two files.
 | Field | Notes |
 |---|---|
 | `explanation`, `description`, `details` | Inserted as **HTML**. Use `<code>`, `<strong>`, `<em>`, `<ul>`, `<li>`, `<br>`. Escape `<` as `&lt;`. |
-| `commands[]` | Sent to the terminal as typed text plus Enter. Everything the shell accepts works: pipes, `;`, `&&`, background `&`, `$(...)`. Quotes must be valid JSON (`\"`). |
+| `commands[]` | Each item is a string or an object `{ "cmd": "...", "comment": "HTML" }`. The `comment` is shown above the chip (what the command does, what its options mean) and is **never** sent to the terminal. `cmd` is sent to the terminal as typed text plus Enter. Everything the shell accepts works: pipes, `;`, `&&`, background `&`, `$(...)`. Quotes must be valid JSON (`\"`). |
 | `env` | Sent as `clear && <env>` when the lab is opened. Use it to set up the shell for that lab. |
 | `splitTerminal` | The lab shows two terminals; `targetTerminal` of each step chooses where its commands run. |
 | `webPane` | `port` is the **host** port of the proxy (normally `8889`). Overrides `splitTerminal` for the second pane. |

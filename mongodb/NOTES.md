@@ -107,8 +107,8 @@ The terminal is a shell of the `mongodb` OS user. The main server has access con
 
 An administration lab set created from the MongoDB Manual (administration,
 indexes, storage, replication, security, backup and recovery, aggregation, change streams, tools).
-**19 labs, 152 steps, 414 commands** (ids `a1`-`a19`). Every command was executed against
-`mongo:9.0.9` in order on fresh volumes; the only commands that returned an error are the steps that fail on purpose. Lab 9 (two sessions) was tested separately with two concurrent client sessions, not through the split terminal in a browser.
+**19 labs, 152 steps, 553 commands** (ids `a1`-`a19`). Every command was executed against
+`mongo:9.0.9` in order on fresh volumes; the only commands that returned an error are the steps that fail on purpose. Lab 9 (two sessions) was tested separately with two concurrent client sessions, not through the split terminal in a browser. Every command is a single-purpose `{cmd, comment}` entry; the comment explains what the command does, why, each option, and the expected output.
 
 **Run labs 1-3 first** - lab 3 creates the sample database `shop` (1 000 customers, 20 000 orders
 with embedded items), which labs 4-19 use. Lab 9 uses the split terminal (T1/T2). Steps that fail on

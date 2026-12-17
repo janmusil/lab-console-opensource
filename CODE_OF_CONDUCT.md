@@ -18,7 +18,7 @@ private information, and any other conduct that would be inappropriate in a prof
 
 Maintainers may edit or remove comments, issues and contributions that do not follow this code, and
 may block repeat offenders. Report a problem by opening an issue that does not repeat the offending
-content, or through GitHub's "Report content" function on <https://github.com/janmusil/lab-console>.
+content, or through GitHub's "Report content" function on <https://github.com/janmusil/lab-console-opensource>.
 Reports are handled confidentially as far as possible.
 
 This code applies in all project spaces and when someone represents the project in public.
