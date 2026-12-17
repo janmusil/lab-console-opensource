@@ -175,8 +175,8 @@
        "comment": "Creates a fresh data directory in <code>/tmp/c2</code>. <code>-A trust</code>: no passwords needed (throw-away cluster only); <code>-N</code>: skip the slow flush to disk (not crash-safe, fine for a test); <code>&gt;/dev/null</code> hides the long text <code>initdb</code> prints; errors would still be shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (run the second command only if the first one succeeded); if you do not see this line, <code>initdb</code> failed or you skipped the previous chip."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "pg_ctl -D /tmp/c2 -o \"-p 5433 -c unix_socket_directories=/tmp -c archive_mode=off\" -w -l /tmp/c2.log start",
@@ -377,8 +377,8 @@
        "comment": "Creates the empty cluster (<code>-A trust</code> = no password, <code>-N</code> = skip fsync, output hidden by <code>&gt;/dev/null</code>)."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation message. It was chained to <code>initdb</code> with <code>&amp;&amp;</code> (run only on success); if you do not see the text, check that the previous chip succeeded."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "for c in 100 500 2000; do echo \"max_connections=$c: $(postgres -D /tmp/c2 -C shared_memory_size -c max_connections=$c) MB\"; done",
@@ -513,8 +513,8 @@
        "comment": "Initialises the new, empty cluster the same way. It must not contain user data: <code>pg_upgrade</code> will fill it."
       },
       {
-       "cmd": "echo 'new cluster created'",
-       "comment": "Prints a confirmation. In the original lab it was chained to <code>initdb</code> with <code>&amp;&amp;</code> (run only if the previous command succeeded); if you do not see the text, check the previous chip."
+       "cmd": "test -f /tmp/new/PG_VERSION && echo \"cluster /tmp/new created (PostgreSQL major version $(cat /tmp/new/PG_VERSION))\" || echo \"cluster /tmp/new NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/new/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/new/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       }
      ]
     },
@@ -925,8 +925,8 @@
        "comment": "Creates a fresh cluster in <code>/tmp/c2</code> (<code>-A trust</code> = no passwords, <code>-N</code> = no fsync, output to <code>/dev/null</code>)."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation (originally chained to the <code>initdb</code> with <code>&amp;&amp;</code>)."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "mkdir /tmp/c2/conf.d",
@@ -1309,8 +1309,8 @@
        "comment": "Creates a fresh, empty cluster in <code>/tmp/c2</code> with <code>initdb</code>. <code>-D</code> = data directory to create, <code>-A trust</code> = <code>pg_hba.conf</code> lets everyone in without a password (acceptable only for a throw-away cluster), <code>-N</code> = do not fsync the files (faster, not crash-safe), <code>&gt;/dev/null</code> = hide the long normal output; error messages are still shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation so you can see that the previous chip worked. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (the second command runs only if the first succeeded); now they are separate chips, so if the text does not appear check the output of the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "pg_ctl -D /tmp/c2 -o \"-p 5433 -c unix_socket_directories=/tmp -c max_connections=5 -c superuser_reserved_connections=2\" -w -l /tmp/c2.log start | tail -1",
@@ -1444,8 +1444,8 @@
        "comment": "Creates a fresh, empty cluster in <code>/tmp/c2</code> with <code>initdb</code>. <code>-D</code> = data directory to create, <code>-A trust</code> = <code>pg_hba.conf</code> lets everyone in without a password (acceptable only for a throw-away cluster), <code>-N</code> = do not fsync the files (faster, not crash-safe), <code>&gt;/dev/null</code> = hide the long normal output; error messages are still shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation so you can see that the previous chip worked. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (the second command runs only if the first succeeded); now they are separate chips, so if the text does not appear check the output of the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "pg_ctl -D /tmp/c2 -o \"-p 5433 -c unix_socket_directories=/tmp -c io_method=sync\" -w -l /tmp/c2.log start | tail -1",
@@ -1667,8 +1667,8 @@
        "comment": "Creates a fresh, empty cluster in <code>/tmp/c2</code> with <code>initdb</code>. <code>-D</code> = data directory to create, <code>-A trust</code> = <code>pg_hba.conf</code> lets everyone in without a password (acceptable only for a throw-away cluster), <code>-N</code> = do not fsync the files (faster, not crash-safe), <code>&gt;/dev/null</code> = hide the long normal output; error messages are still shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation so you can see that the previous chip worked. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (the second command runs only if the first succeeded); now they are separate chips, so if the text does not appear check the output of the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "pg_ctl -D /tmp/c2 -o \"-p 5433 -c unix_socket_directories=/tmp -c archive_mode=on\" -w -l /tmp/c2.log start | tail -1",
@@ -1814,8 +1814,8 @@
        "comment": "Creates the cluster with checksums explicitly requested: <code>--data-checksums</code> (already the default in PostgreSQL 19, written out so that the lab stays correct for older versions). <code>-A trust</code> no passwords, <code>-N</code> no fsync, <code>&gt;/dev/null</code> hides the normal output."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation so you can see that the previous chip worked. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (the second command runs only if the first succeeded); now they are separate chips, so if the text does not appear check the output of the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "pg_ctl -D /tmp/c2 -o \"-p 5433 -c unix_socket_directories=/tmp -c archive_mode=off\" -w -l /tmp/c2.log start",
@@ -2072,8 +2072,8 @@
        "comment": "Creates a fresh, empty cluster in <code>/tmp/c2</code> with <code>initdb</code>. <code>-D</code> = data directory to create, <code>-A trust</code> = <code>pg_hba.conf</code> lets everyone in without a password (acceptable only for a throw-away cluster), <code>-N</code> = do not fsync the files (faster, not crash-safe), <code>&gt;/dev/null</code> = hide the long normal output; error messages are still shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation so you can see that the previous chip worked. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (the second command runs only if the first succeeded); now they are separate chips, so if the text does not appear check the output of the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "printf '%s\\n' '# TYPE DATABASE USER ADDRESS METHOD' 'local all postgres trust' 'local all app_ident peer map=lab' 'host all blocked 127.0.0.1/32 reject' 'host all app_pw 127.0.0.1/32 scram-sha-256' 'host all all 127.0.0.1/32 scram-sha-256' > /tmp/c2/pg_hba.conf",
@@ -3401,8 +3401,8 @@
        "comment": "Creates a fresh, empty cluster in <code>/tmp/c2</code> with <code>initdb</code>. <code>-D</code> = data directory to create, <code>-A trust</code> = <code>pg_hba.conf</code> lets everyone in without a password (acceptable only for a throw-away cluster), <code>-N</code> = do not fsync the files (faster, not crash-safe), <code>&gt;/dev/null</code> = hide the long normal output; error messages are still shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation. It was chained by <code>&amp;&amp;</code> to the previous command originally; if the text does not appear, look at the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "pg_ctl -D /tmp/c2 -o \"-p 5433 -c unix_socket_directories=/tmp -c archive_mode=off -c logging_collector=on -c log_destination='stderr,jsonlog' -c log_directory=/tmp/c2log -c log_filename=c2.log -c log_line_prefix='%m [%p] %q%u@%d %a %e ' -c log_statement=ddl -c log_connections=authentication -c deadlock_timeout=300ms\" -w -l /tmp/c2.log start | tail -1",
@@ -4373,8 +4373,8 @@
        "comment": "Creates a fresh, empty cluster in <code>/tmp/c2</code> with <code>initdb</code>. <code>-D</code> = data directory to create, <code>-A trust</code> = <code>pg_hba.conf</code> lets everyone in without a password (acceptable only for a throw-away cluster), <code>-N</code> = do not fsync the files (faster, not crash-safe), <code>&gt;/dev/null</code> = hide the long normal output; error messages are still shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation so you can see that the previous chip worked. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (the second command runs only if the first succeeded); now they are separate chips, so if the text does not appear check the output of the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "rm -rf /tmp/arch /tmp/c3 /tmp/c3.base /tmp/c3.log",
@@ -4763,8 +4763,8 @@
        "comment": "Creates a fresh, empty cluster in <code>/tmp/c2</code> with <code>initdb</code>. <code>-D</code> = data directory to create, <code>-A trust</code> = <code>pg_hba.conf</code> lets everyone in without a password (acceptable only for a throw-away cluster), <code>-N</code> = do not fsync the files (faster, not crash-safe), <code>&gt;/dev/null</code> = hide the long normal output; error messages are still shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation so you can see that the previous chip worked. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (the second command runs only if the first succeeded); now they are separate chips, so if the text does not appear check the output of the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "pg_ctl -D /tmp/c2 -o \"-p 5433 -c unix_socket_directories=/tmp -c archive_mode=off\" -w -l /tmp/c2.log start | tail -1",
@@ -5727,8 +5727,8 @@
        "comment": "Creates a fresh, empty cluster in <code>/tmp/c2</code> with <code>initdb</code>. <code>-D</code> = data directory to create, <code>-A trust</code> = <code>pg_hba.conf</code> lets everyone in without a password (acceptable only for a throw-away cluster), <code>-N</code> = do not fsync the files (faster, not crash-safe), <code>&gt;/dev/null</code> = hide the long normal output; error messages are still shown."
       },
       {
-       "cmd": "echo 'cluster /tmp/c2 created'",
-       "comment": "Prints a confirmation so you can see that the previous chip worked. In the original lab this was chained to <code>initdb</code> with <code>&amp;&amp;</code> (the second command runs only if the first succeeded); now they are separate chips, so if the text does not appear check the output of the chip before."
+       "cmd": "test -f /tmp/c2/PG_VERSION && echo \"cluster /tmp/c2 created (PostgreSQL major version $(cat /tmp/c2/PG_VERSION))\" || echo \"cluster /tmp/c2 NOT created - repeat the initdb chip and read its error message\"",
+       "comment": "Checks that the previous chip really created the cluster. <code>test -f /tmp/c2/PG_VERSION</code> is true when <code>initdb</code> has written the file <code>PG_VERSION</code> (the marker of a valid data directory). Then <code>echo</code> prints the path and the major version read by <code>$(cat /tmp/c2/PG_VERSION)</code>. The part after <code>||</code> runs only when the test fails: you then see <em>NOT created</em> and should repeat the <code>initdb</code> chip. Without <code>initdb</code> output (it is sent to <code>/dev/null</code>) this is the way to see that it worked."
       },
       {
        "cmd": "rm -rf /tmp/c3",
@@ -7859,8 +7859,8 @@
        "comment": "Checks the whole database from the shell: <code>pg_amcheck -d shop --heapallindexed</code> verifies all tables and B-tree indexes of the database <code>shop</code>; <code>-d</code> = database, <code>--heapallindexed</code> = additionally check that every heap tuple has its index entry. Related options: <code>--parent-check</code> (stronger, takes a stronger lock), <code>--rootdescend</code> (re-find each tuple from the root), <code>-j N</code> (parallel connections). It prints nothing when no problem was found and exits with status 0; with a problem it prints details and exits non-zero."
       },
       {
-       "cmd": "echo 'amcheck: no problems found'",
-       "comment": "Prints a confirmation. In the original lab this was chained with <code>&amp;&amp;</code> (<em>run only if the previous command succeeded</em>); as a separate chip it prints always, so look at the output of the previous chip first: <strong>only if it showed no messages</strong> the line <em>amcheck: no problems found</em> is true."
+       "cmd": "pg_amcheck -d shop --heapallindexed && echo \"amcheck: no problems found\" || echo \"amcheck: PROBLEMS FOUND - read the messages above\"",
+       "comment": "Runs the same check again and reports the result from its <strong>exit status</strong>, not from a fixed text. <code>&amp;&amp;</code> runs the first <code>echo</code> only if <code>pg_amcheck</code> exited with status 0 (no problem found); <code>||</code> runs the second <code>echo</code> if it failed. The message therefore appears only when it is true."
       }
      ]
     }
