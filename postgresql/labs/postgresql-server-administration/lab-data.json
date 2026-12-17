@@ -683,12 +683,12 @@
        "comment": "Shows how many hashing rounds are used for new SCRAM verifiers (4096). A higher number is safer and slows down logins and password setting slightly."
       },
       {
-       "cmd": "psql -c \"create role sec_demo login password 'S3cret!'\"",
-       "comment": "Creates a login role with a password. <code>LOGIN</code> allows connecting (a role without it is a group); the text after <code>PASSWORD</code> is hashed by the server before it is stored (but beware: the clear text may show up in logs or <code>psql</code> history)."
+       "cmd": "psql -c \"create role sec_demo login password 'S3cret_pw'\"",
+       "comment": "Creates a login role with a password. <code>LOGIN</code> allows connecting (a role without it is a group); the text after <code>PASSWORD</code> is hashed by the server before it is stored (but beware: the clear text may show up in logs or <code>psql</code> history). The password has no <code>!</code> on purpose: inside double quotes an interactive bash would treat it as history expansion and fail with <em>event not found</em>."
       },
       {
        "cmd": "psql -c \"select rolname, left(rolpassword, 60) || '...' as verifier from pg_authid where rolname = 'sec_demo'\"",
-       "comment": "Reads the stored verifier. <code>left(rolpassword, 60)</code> takes the first 60 characters, <code>|| '...'</code> appends dots, <code>AS verifier</code> names the column. Expect the prefix <code>SCRAM-SHA-256$4096:</code> followed by the salt and keys, and no trace of <code>S3cret!</code>."
+       "comment": "Reads the stored verifier. <code>left(rolpassword, 60)</code> takes the first 60 characters, <code>|| '...'</code> appends dots, <code>AS verifier</code> names the column. Expect the prefix <code>SCRAM-SHA-256$4096:</code> followed by the salt and keys, and no trace of <code>S3cret_pw</code>."
       },
       {
        "cmd": "psql -c \"drop role sec_demo\"",
@@ -2373,8 +2373,8 @@
        "comment": "Creates <code>reporting</code> with <code>nologin</code>: it cannot connect, it only exists as a <strong>group</strong> to which privileges are granted and of which users become members in the next step. <code>NOLOGIN</code> is the default of <code>CREATE ROLE</code> (unlike <code>CREATE USER</code>, which means <code>CREATE ROLE ... LOGIN</code>)."
       },
       {
-       "cmd": "psql -c \"select rolname, rolsuper, rolcanlogin, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolconnlimit from pg_roles where rolname !~ '^pg_' order by 1\"",
-       "comment": "Reads the attributes back from the catalog view <code>pg_roles</code> (a readable version of the table <code>pg_authid</code>, which hides the password hash). Columns: <code>rolsuper</code>, <code>rolcanlogin</code>, <code>rolcreatedb</code>, <code>rolcreaterole</code>, <code>rolreplication</code>, <code>rolbypassrls</code>, <code>rolconnlimit</code> (-1 = no limit). <code>where rolname !~ '^pg_'</code> hides the predefined roles (<code>!~</code> = does not match the regular expression, <code>^pg_</code> = starts with pg_); <code>order by 1</code> sorts by the first column. Compare each row with the options you typed."
+       "cmd": "psql -c \"select rolname, rolsuper, rolcanlogin, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolconnlimit from pg_roles where not rolname ~ '^pg_' order by 1\"",
+       "comment": "Reads the attributes back from the catalog view <code>pg_roles</code> (a readable version of the table <code>pg_authid</code>, which hides the password hash). Columns: <code>rolsuper</code>, <code>rolcanlogin</code>, <code>rolcreatedb</code>, <code>rolcreaterole</code>, <code>rolreplication</code>, <code>rolbypassrls</code>, <code>rolconnlimit</code> (-1 = no limit). <code>where not rolname ~ '^pg_'</code> hides the predefined roles (<code>~</code> = matches the regular expression, <code>^pg_</code> = starts with pg_, <code>not</code> negates it; the operator <code>!~</code> means the same, but a <code>!</code> inside double quotes would be expanded by an interactive bash); <code>order by 1</code> sorts by the first column. Compare each row with the options you typed."
       },
       {
        "cmd": "psql -c \"\\du\"",
