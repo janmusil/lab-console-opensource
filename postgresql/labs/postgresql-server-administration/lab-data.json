@@ -265,8 +265,8 @@
               "comment": "Reports the state: after the session ended the server should be down: \"pg_ctl: no server running\"."
             },
             {
-              "cmd": "tail -4 /tmp/c2.log",
-              "comment": "Shows the last four log lines; they document the sequence: smart shutdown requested, \"database system is shut down\"."
+              "cmd": "grep -E 'shutdown request|is shut down' /tmp/c2.log | tail -2 | cut -c1-100",
+              "comment": "Keeps the two log lines that document the sequence (<code>grep -E</code> = either text, <code>tail -2</code> = the last two, <code>cut -c1-100</code> trims): <code>received smart shutdown request</code> and <code>database system is shut down</code>."
             }
           ]
         },
@@ -1429,7 +1429,7 @@
             },
             {
               "cmd": "psql -d lab19 -c \"explain (analyze, costs off, summary off) select count(*), avg(customer_id) from orders\" | grep -E 'Gather|Workers|Parallel Seq'",
-              "comment": "Runs the aggregate with <code>EXPLAIN (ANALYZE)</code> and filters the plan lines with <code>grep -E</code> for <code>Gather</code>, <code>Workers</code> and <code>Parallel Seq</code>. Expect <code>Gather</code>, <code>Workers Planned: 2</code>, <code>Workers Launched: 2</code> and a <code>Parallel Seq Scan on orders</code>."
+              "comment": "Runs the aggregate with <code>EXPLAIN (ANALYZE)</code> and filters the plan lines with <code>grep -E</code> for <code>Gather</code>, <code>Workers</code> and <code>Parallel Seq</code>. Expect <code>Gather</code>, <code>Workers Planned: 1</code>, <code>Workers Launched: 1</code> and a <code>Parallel Seq Scan on orders</code>. Only one worker, although <code>max_parallel_workers_per_gather</code> is 2: the planner adds a worker each time the table size triples over <code>min_parallel_table_scan_size</code> (8 MB), so the 17 MB table gets one worker and a second one needs about 24 MB."
             },
             {
               "cmd": "psql -d lab19 -c \"set max_parallel_workers_per_gather = 0\" -c \"explain (costs off) select count(*) from orders\"",
@@ -1928,8 +1928,8 @@
               "comment": "Finds the log entry of the failure: <code>grep -E 'page verification failed'</code> searches the log, <code>head -1</code> the first match, <code>cut -c1-170</code> shortens the line. The message names the file and block."
             },
             {
-              "cmd": "psql5433 -c \"set ignore_checksum_failure = on\" -c \"select count(*) from t\" 2>&1 | tail -4",
-              "comment": "Rescue read. Kept together: <code>SET</code> lasts only for the session, so <code>set ignore_checksum_failure = on</code> and the <code>select count(*)</code> must run in the same <code>psql</code> call. Expect a <code>WARNING: page verification failed</code> and then a result - the number of rows that could still be read (it may be lower than 1000 or equal, depending on whether the damaged bytes hit row data). <code>2&gt;&amp;1 | tail -4</code> shows the last lines of output."
+              "cmd": "psql5433 -c \"set ignore_checksum_failure = on\" -c \"select count(*) from t\" 2>&1 | grep -v '^$' | tail -5",
+              "comment": "Rescue read. Kept together: <code>SET</code> lasts only for the session, so <code>set ignore_checksum_failure = on</code> and the <code>select count(*)</code> must run in the same <code>psql</code> call. Expect a <code>WARNING: ignoring checksum failure in block 0 of relation ...</code> (the server log says <code>page verification failed</code>) and then a result - the number of rows that could still be read (it may be lower than 1000 or equal, depending on whether the damaged bytes hit row data). <code>2&gt;&amp;1 | grep -v '^$' | tail -5</code> drops empty lines and shows the last five lines of output."
             }
           ]
         },
@@ -2262,8 +2262,8 @@
               "comment": "Reloads. The server tries to read the file, fails, keeps the old rules and logs the reason; <code>&gt;/dev/null</code> hides the \"server signaled\" message of <code>pg_ctl</code>."
             },
             {
-              "cmd": "grep -E 'invalid|hba' /tmp/c2.log | tail -2 | cut -c1-170",
-              "comment": "Finds the log message: <code>grep -E 'invalid|hba'</code>, <code>tail -2</code> the last two, <code>cut -c1-170</code> trims. Expect \"invalid authentication method\", \"invalid connection type\" and \"pg_hba.conf was not reloaded\"."
+              "cmd": "grep -E 'invalid|not reloaded' /tmp/c2.log | tail -3 | cut -c1-170",
+              "comment": "Finds the log message: <code>grep -E 'invalid|not reloaded'</code>, <code>tail -3</code> the last three, <code>cut -c1-170</code> trims. Expect \"invalid authentication method\", \"invalid connection type\" and \"pg_hba.conf was not reloaded\"."
             },
             {
               "cmd": "cp /tmp/hba.good /tmp/c2/pg_hba.conf",
@@ -2930,7 +2930,7 @@
           "commands": [
             {
               "cmd": "psql -c \"select collprovider, count(*) from pg_collation group by 1 order by 1\"",
-              "comment": "Counts the collations per provider: <code>group by 1</code> groups by the first selected column (<code>collprovider</code>), <code>count(*)</code> counts rows. Expect <em>b</em> (few), <em>c</em> (the installed OS locales) and <em>i</em> (hundreds of ICU locales)."
+              "comment": "Counts the collations per provider: <code>group by 1</code> groups by the first selected column (<code>collprovider</code>), <code>count(*)</code> counts rows. Expect <em>b</em> (few), <em>c</em> (the installed OS locales) and <em>i</em> (hundreds of ICU locales), plus one row <em>d</em>: the single <code>default</code> collation (the database default)."
             },
             {
               "cmd": "psql -Atc \"select collname, collprovider, collencoding, collcollate from pg_collation where collname in ('C','POSIX','C.utf8','pg_c_utf8','pg_unicode_fast','unicode','cs-CZ-x-icu','en_US.utf8') order by 1\"",
@@ -3675,8 +3675,8 @@
               "comment": "Prints an empty line with <code>echo</code>, because <code>head -c</code> cuts at a byte count and does not end the line; the prompt then starts on a fresh line."
             },
             {
-              "cmd": "psql5433 -d postgres -c \"select j->>'error_severity' as severity, j->>'state_code' as sqlstate, j->>'application_name' as app, left(j->>'message', 60) as message from (select line::jsonb as j from regexp_split_to_table(pg_read_file('/tmp/c2log/c2.json'), E'\\n') as line where line like '{%') s where j->>'error_severity' in ('ERROR','LOG','FATAL') and j->>'backend_type' = 'client backend' order by (j->>'timestamp') desc limit 8\"",
-              "comment": "Queries the JSON log with SQL: <code>pg_read_file(path)</code> reads the file into one text, <code>regexp_split_to_table(text, E'\\n')</code> splits it into one row per line, <code>line::jsonb</code> parses a line as JSON and <code>j-&gt;&gt;'key'</code> extracts a field as text. The filter keeps severities ERROR, LOG, FATAL of client sessions (<code>backend_type = 'client backend'</code>), newest first, 8 rows; <code>left(x, 60)</code> shortens the message. You see the errors of step 3 with SQLSTATE 22012 and 42P01 and the application name."
+              "cmd": "psql5433 -d postgres -c \"select j->>'error_severity' as severity, j->>'state_code' as sqlstate, j->>'application_name' as app, left(j->>'message', 60) as message from (select line::jsonb as j from regexp_split_to_table(pg_read_file('/tmp/c2log/c2.json'), E'\\n') as line where line like '{%') s where j->>'error_severity' in ('ERROR','FATAL') and j->>'backend_type' = 'client backend' order by (j->>'timestamp') desc limit 8\"",
+              "comment": "Queries the JSON log with SQL: <code>pg_read_file(path)</code> reads the file into one text, <code>regexp_split_to_table(text, E'\\n')</code> splits it into one row per line, <code>line::jsonb</code> parses a line as JSON and <code>j-&gt;&gt;'key'</code> extracts a field as text. The filter keeps severities ERROR and FATAL of client sessions (<code>backend_type = 'client backend'</code>), newest first, 8 rows; <code>left(x, 60)</code> shortens the message. You see the errors of step 3 with SQLSTATE 22012 (division by zero) and 42P01 (missing table), the lock failures of step 5 with 55P03, and the application name."
             },
             {
               "cmd": "psql5433 -d postgres -c \"select j->>'error_severity' as severity, count(*) from (select line::jsonb as j from regexp_split_to_table(pg_read_file('/tmp/c2log/c2.json'), E'\\n') as line where line like '{%') s group by 1 order by 2 desc\"",
@@ -4160,7 +4160,7 @@
             },
             {
               "cmd": "du -sh /backup/base/full1 $PGDATA | cut -c1-60",
-              "comment": "Compares the size of the backup and of the live data directory: <code>du -sh</code> = disk usage, <code>-s</code> summary, <code>-h</code> human units; <code>cut -c1-60</code> trims the lines. They are about equal."
+              "comment": "Compares the size of the backup and of the live data directory: <code>du -sh</code> = disk usage, <code>-s</code> summary, <code>-h</code> human units; <code>cut -c1-60</code> trims the lines. The backup is smaller: it holds the same order of magnitude of data, but the live directory also carries recycled WAL segments (<code>pg_wal</code>) and the <code>log</code> directory, which the backup does not copy in full."
             }
           ]
         },
@@ -5674,7 +5674,7 @@
             },
             {
               "cmd": "psql -d bench -c \"delete from pgbench_history\" 2>&1 | tail -2",
-              "comment": "Deletes all of them: 200 000 dead tuples remain (the rows are only marked dead). Expect <em>DELETE 200000</em>."
+              "comment": "Deletes all of them: 200 000 dead tuples remain (the rows are only marked dead). Expect <em>DELETE</em> with a number of at least 200000: the 200 000 new rows plus the few thousand rows that pgbench wrote into <code>pgbench_history</code> earlier in this lab."
             },
             {
               "cmd": "psql -d bench -c \"select pg_stat_force_next_flush()\"",
@@ -5682,7 +5682,7 @@
             },
             {
               "cmd": "psql -d bench -c \"select relname, round(score::numeric, 2) as score, round(vacuum_score::numeric, 2) as vacuum, round(vacuum_insert_score::numeric, 2) as ins, round(analyze_score::numeric, 2) as analyze, do_vacuum, do_analyze, for_wraparound from pg_stat_autovacuum_scores order by score desc limit 4\"",
-              "comment": "Reads the scores: <code>score</code> (maximum of the components), <code>vacuum</code> (dead rows), <code>ins</code> (inserted rows), <code>analyze</code>, the flags <code>do_vacuum</code>, <code>do_analyze</code>, <code>for_wraparound</code>. <code>pgbench_history</code> should have the highest score and <code>do_vacuum = t</code>. <code>round(x::numeric, 2)</code> rounds to two decimals."
+              "comment": "Reads the scores: <code>score</code> (maximum of the components), <code>vacuum</code> (dead rows), <code>ins</code> (inserted rows), <code>analyze</code>, the flags <code>do_vacuum</code>, <code>do_analyze</code>, <code>for_wraparound</code>. <code>pgbench_history</code> should have by far the highest score (thousands). The flags <code>do_vacuum</code> and <code>do_analyze</code> are still <em>f</em>, because autovacuum is switched off for this table in chip 1: the score shows what autovacuum <em>would</em> do; after the reset in the last chip the flags become <em>t</em>. <code>round(x::numeric, 2)</code> rounds to two decimals."
             },
             {
               "cmd": "psql -d bench -c \"vacuum analyze pgbench_history, pgbench_branches, pgbench_tellers\"",
@@ -7206,8 +7206,8 @@
           "explanation": "<div style=\"border-left:3px solid #78a9ff;background:rgba(120,169,255,.10);border-radius:0 5px 5px 0;padding:7px 10px;margin:0 0 7px 0;\"><div style=\"font-size:0.82em;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#78a9ff;margin-bottom:4px\">Your task</div><div>Insert 200 000 orders in one statement with timing switched on and count them.</div></div><div style=\"border-left:3px solid #f1c21b;background:rgba(241,194,27,.08);border-radius:0 5px 5px 0;padding:7px 10px;margin:0 0 7px 0;\"><div style=\"font-size:0.82em;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#f1c21b;margin-bottom:4px\">Predict first</div><div>Is one statement with 200 000 rows faster or slower than 200 000 statements?</div></div><div style=\"margin:2px 0 0 0;padding:6px 2px 0 2px;border-top:1px dashed rgba(255,255,255,.14);color:#a8abb3\"><span style=\"font-size:0.82em;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#8d8d8d\">Background</span><div style=\"margin-top:3px\">A <strong>bulk load</strong> inserts many rows in one statement: 200 000 orders spread over about two years, with random customers, four statuses and random amounts. A single statement is one transaction, so it is also much faster than 200 000 separate inserts. The load takes about a second. <code>\\timing on</code> is a psql setting that prints the elapsed time of every statement, so the effect of a bigger job becomes visible - but the setting lives only in the psql session (manual: psql - \\timing).</div></div>",
           "commands": [
             {
-              "cmd": "psql -d shop -c \"\\timing on\" -c \"INSERT INTO orders(customer_id, order_date, status, amount) SELECT 1 + (random() * 999)::int, date '2024-01-01' + (random() * 700)::int, (ARRAY['new','paid','shipped','cancelled'])[1 + (random() * 3)::int], round((random() * 500)::numeric, 2) FROM generate_series(1, 200000);\"",
-              "comment": "Loads 200 000 orders and measures the time. <strong>Kept together</strong> in one psql call: <code>\\timing on</code> works only inside its own session, a separate call would print no time. Column by column: <code>customer_id</code> = <code>1 + (random() * 999)::int</code> - <code>random()</code> returns a number from 0 to 1, multiplied by 999 and cast to <code>int</code> (<code>::int</code> rounds to the nearest integer) gives 0..999, plus 1 = a customer id 1..1000 that exists; <code>order_date</code> = <code>date '2024-01-01' + (random() * 700)::int</code> - adding an integer to a date adds days, so a date within 700 days from 1 January 2024; <code>status</code> = a random element of the array of the four allowed words (index 1..4); <code>amount</code> = <code>round((random() * 500)::numeric, 2)</code> - a random value up to 500, converted to <code>numeric</code> and rounded to 2 decimals. The time is printed at the end - about one second. The values are random, so every run gives different data."
+              "cmd": "psql -d shop -c \"\\timing on\" -c \"INSERT INTO orders(customer_id, order_date, status, amount) SELECT 1 + (random() * 999)::int, date '2024-01-01' + (random() * 700)::int, (ARRAY['new','paid','shipped','cancelled'])[1 + floor(random() * 4)::int], round((random() * 500)::numeric, 2) FROM generate_series(1, 200000);\"",
+              "comment": "Loads 200 000 orders and measures the time. <strong>Kept together</strong> in one psql call: <code>\\timing on</code> works only inside its own session, a separate call would print no time. Column by column: <code>customer_id</code> = <code>1 + (random() * 999)::int</code> - <code>random()</code> returns a number from 0 to 1, multiplied by 999 and cast to <code>int</code> (<code>::int</code> rounds to the nearest integer) gives 0..999, plus 1 = a customer id 1..1000 that exists; <code>order_date</code> = <code>date '2024-01-01' + (random() * 700)::int</code> - adding an integer to a date adds days, so a date within 700 days from 1 January 2024; <code>status</code> = a random element of the array of the four allowed words (index 1..4; <code>floor(random() * 4)</code> gives 0..3 with equal probability, so every word gets about a quarter of the orders - a plain <code>::int</code> cast would round and make the two middle words twice as frequent); <code>amount</code> = <code>round((random() * 500)::numeric, 2)</code> - a random value up to 500, converted to <code>numeric</code> and rounded to 2 decimals. The time is printed at the end - about one second. The values are random, so every run gives different data."
             },
             {
               "cmd": "psql -d shop -c \"SELECT count(*) FROM orders;\"",
@@ -7485,7 +7485,7 @@
             },
             {
               "cmd": "psql -d shop -c \"EXPLAIN SELECT * FROM customer WHERE lower(email) = 'user5@example.com';\"",
-              "comment": "Checks the expression index: <code>WHERE lower(email) = 'user5@example.com'</code> uses exactly the indexed expression, so expect an <em>Index Scan using customer_lower_email_idx</em>. A search on <code>email = ...</code> would use the unique index instead; a search on <code>upper(email)</code> would use neither."
+              "comment": "Checks the expression index: <code>WHERE lower(email) = 'user5@example.com'</code> uses exactly the indexed expression, so expect a scan of <em>customer_lower_email_idx</em>: a <em>Bitmap Index Scan</em> under a <em>Bitmap Heap Scan</em> (as here, because about 5 rows match) or an <em>Index Scan</em>. A search on <code>email = ...</code> would use the unique index instead; a search on <code>upper(email)</code> would use neither."
             },
             {
               "cmd": "psql -d shop -c \"\\di+\"",
@@ -7537,8 +7537,8 @@
           "explanation": "<div style=\"display:flex;gap:8px;align-items:center;margin:2px 0 8px 0;padding-bottom:5px;border-bottom:1px solid #42be6544\"><span style=\"display:inline-block;padding:1px 8px;border-radius:10px;font-size:0.85em;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#42be65;background:rgba(66,190,101,.14);border:1px solid #42be6555;\">Beginner</span><span style=\"color:#a8abb3\">a transaction in one session.</span></div><div style=\"border-left:3px solid #78a9ff;background:rgba(120,169,255,.10);border-radius:0 5px 5px 0;padding:7px 10px;margin:0 0 7px 0;\"><div style=\"font-size:0.82em;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#78a9ff;margin-bottom:4px\">Your task</div><div>Delete rows inside a transaction, count inside and after the <code>ROLLBACK</code>, in one psql session.</div></div><div style=\"border-left:3px solid #f1c21b;background:rgba(241,194,27,.08);border-radius:0 5px 5px 0;padding:7px 10px;margin:0 0 7px 0;\"><div style=\"font-size:0.82em;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#f1c21b;margin-bottom:4px\">Predict first</div><div>What does the count show inside and after?</div></div><div style=\"margin:2px 0 0 0;padding:6px 2px 0 2px;border-top:1px dashed rgba(255,255,255,.14);color:#a8abb3\"><span style=\"font-size:0.82em;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#8d8d8d\">Background</span><div style=\"margin-top:3px\">Every statement is its own transaction (<em>autocommit</em>) unless <code>BEGIN</code> opens an explicit one; the transaction ends with <code>COMMIT</code> (keep the changes) or <code>ROLLBACK</code> (throw them away). Inside the transaction your own changes are visible to you but not to others; <code>ROLLBACK</code> restores the old state completely. The whole experiment must run in <strong>one</strong> psql session, because a transaction exists only inside one connection: a new psql process would not know about it. That is why the five statements are given to one <code>psql</code> as five <code>-c</code> options.</div></div>",
           "commands": [
             {
-              "cmd": "psql -d shop -c \"BEGIN\" -c \"DELETE FROM orders WHERE id <= 10\" -c \"SELECT count(*) AS inside_tx FROM orders\" -c \"ROLLBACK\" -c \"SELECT count(*) AS after_rollback FROM orders\"",
-              "comment": "One transaction in one psql call (<strong>kept together</strong>: a transaction lives only inside one session, a second <code>psql</code> call would start a different session without it). The five <code>-c</code> options run in this order in the same session: <code>BEGIN</code> opens the transaction; <code>DELETE FROM orders WHERE id &lt;= 10</code> deletes ten orders (answer <em>DELETE 10</em>); <code>SELECT count(*) AS inside_tx FROM orders</code> counts the rows inside the transaction - <em>199990</em>, the delete is visible to you; <code>ROLLBACK</code> cancels everything; <code>SELECT count(*) AS after_rollback FROM orders</code> - <em>200000</em> again. <code>AS name</code> only labels the result column."
+              "cmd": "psql -d shop -c \"BEGIN\" -c \"DELETE FROM orders WHERE id IN (SELECT id FROM orders ORDER BY id LIMIT 10)\" -c \"SELECT count(*) AS inside_tx FROM orders\" -c \"ROLLBACK\" -c \"SELECT count(*) AS after_rollback FROM orders\"",
+              "comment": "One transaction in one psql call (<strong>kept together</strong>: a transaction lives only inside one session, a second <code>psql</code> call would start a different session without it). The five <code>-c</code> options run in this order in the same session: <code>BEGIN</code> opens the transaction; <code>DELETE FROM orders WHERE id IN (SELECT id FROM orders ORDER BY id LIMIT 10)</code> deletes the ten orders with the lowest ids (the identity values have gaps - the failed inserts of lab 25 consumed some - so <code>id &lt;= 10</code> would not hit exactly ten rows) (answer <em>DELETE 10</em>); <code>SELECT count(*) AS inside_tx FROM orders</code> counts the rows inside the transaction - <em>199990</em>, the delete is visible to you; <code>ROLLBACK</code> cancels everything; <code>SELECT count(*) AS after_rollback FROM orders</code> - <em>200000</em> again. <code>AS name</code> only labels the result column."
             }
           ]
         },
@@ -8045,7 +8045,7 @@
             },
             {
               "cmd": "head -3 /tmp/customer.csv",
-              "comment": "Shows the first three lines of the file: <code>head -3</code> prints the first lines (default is 10). You see the header <em>id,name,email,country,created</em> and two data rows such as <em>1,Customer 1,user1@example.com,CZ,2026-...</em>."
+              "comment": "Shows the first three lines of the file: <code>head -3</code> prints the first lines (default is 10). You see the header <em>id,name,email,country,created</em> and two data rows such as <em>1,Customer 1,user1@example.com,DE,2026-...</em>."
             },
             {
               "cmd": "wc -l /tmp/customer.csv",
